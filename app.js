@@ -1,0 +1,1053 @@
+/* Shruti — scripture reading & study PWA (vanilla JS, no build step). */
+(function () {
+  'use strict';
+
+  var STORE_KEY = 'shruti.v1';
+  var COLORS = [
+    { id: 'yellow', label: 'Yellow' },
+    { id: 'green', label: 'Green' },
+    { id: 'blue', label: 'Blue' },
+    { id: 'pink', label: 'Pink' }
+  ];
+
+  var library = null;
+  var texts = [];
+  var textById = {};
+  var passageIndex = new Map();
+  var marks = null;
+
+  var ui = {
+    sidebarOpen: false,
+    composer: null, // { key, quote }
+    pendingSel: null, // { key, start, end, text }
+    popover: null, // { key, start, end, text }
+    notesFilter: { q: '', textId: '', kind: 'all', color: 'all' }
+  };
+
+  var view = document.getElementById('view');
+  var toolbar = document.getElementById('toolbar');
+  var popover = document.getElementById('popover');
+  var overlay = document.getElementById('overlay');
+  var selTimer = null;
+
+  /* ---------- small helpers ---------- */
+
+  function $(sel) { return document.querySelector(sel); }
+
+  function esc(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+  function attr(s) { return esc(s); }
+  function selEsc(s) { return String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"'); }
+
+  function pkey(textId, sectionId, passageId) {
+    return textId + '::' + sectionId + '::' + passageId;
+  }
+
+  function fmtDate(ts) {
+    try {
+      return new Date(ts).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+    } catch (e) { return ''; }
+  }
+
+  function getText(id) { return textById[id] || null; }
+
+  /* ---------- storage ---------- */
+
+  function defaultMarks() {
+    return {
+      highlights: {},
+      notes: {},
+      prefs: { sanskrit: true, translit: false, alt: false },
+      lastRead: null
+    };
+  }
+
+  function loadMarks() {
+    var base = defaultMarks();
+    try {
+      var raw = localStorage.getItem(STORE_KEY);
+      if (!raw) return base;
+      var data = JSON.parse(raw);
+      if (data && typeof data === 'object') {
+        base.highlights = data.highlights && typeof data.highlights === 'object' ? data.highlights : {};
+        base.notes = data.notes && typeof data.notes === 'object' ? data.notes : {};
+        base.prefs = Object.assign(base.prefs, data.prefs || {});
+        base.lastRead = data.lastRead || null;
+      }
+    } catch (e) { /* storage blocked or corrupt: start fresh */ }
+    return base;
+  }
+
+  function saveMarks() {
+    try { localStorage.setItem(STORE_KEY, JSON.stringify(marks)); } catch (e) { /* quota or private mode */ }
+  }
+
+  function totalMarks() {
+    var n = 0, k;
+    for (k in marks.highlights) if (Object.prototype.hasOwnProperty.call(marks.highlights, k)) n += marks.highlights[k].length;
+    for (k in marks.notes) if (Object.prototype.hasOwnProperty.call(marks.notes, k)) n += marks.notes[k].length;
+    return n;
+  }
+
+  function marksForText(textId) {
+    var prefix = textId + '::', n = 0, k;
+    for (k in marks.highlights) if (k.indexOf(prefix) === 0) n += marks.highlights[k].length;
+    for (k in marks.notes) if (k.indexOf(prefix) === 0) n += marks.notes[k].length;
+    return n;
+  }
+
+  /* ---------- data index ---------- */
+
+  function buildIndex() {
+    texts = library.texts || [];
+    textById = {};
+    passageIndex = new Map();
+    texts.forEach(function (t) {
+      textById[t.id] = t;
+      t.sections.forEach(function (s, si) {
+        s.passages.forEach(function (p) {
+          if (p.kind === 'heading' || !p.id) return;
+          var key = pkey(t.id, s.id, p.id);
+          passageIndex.set(key, {
+            key: key,
+            textId: t.id,
+            textTitle: t.title,
+            sectionId: s.id,
+            sectionTitle: s.title,
+            sectionIndex: si,
+            passageId: p.id,
+            label: p.label || '',
+            kind: p.kind,
+            text: p.text
+          });
+        });
+      });
+    });
+  }
+
+  /* ---------- routes ---------- */
+
+  function parseRoute() {
+    var raw = location.hash.replace(/^#/, '') || '/';
+    var qIdx = raw.indexOf('?');
+    var path = qIdx === -1 ? raw : raw.slice(0, qIdx);
+    var params = new URLSearchParams(qIdx === -1 ? '' : raw.slice(qIdx + 1));
+    var seg;
+    try {
+      seg = path.split('/').filter(Boolean).map(decodeURIComponent);
+    } catch (e) { seg = []; }
+    if (seg[0] === 'read' && seg[1]) {
+      return { name: 'reader', textId: seg[1], sectionId: seg[2] || null, at: params.get('at') || null };
+    }
+    if (seg[0] === 'notes') {
+      return { name: 'notes', textId: params.get('text') || '' };
+    }
+    return { name: 'library' };
+  }
+
+  function linkRead(textId, sectionId, at) {
+    return '#/read/' + encodeURIComponent(textId) + '/' + encodeURIComponent(sectionId) +
+      (at ? '?at=' + encodeURIComponent(at) : '');
+  }
+
+  function navigate(hash) {
+    if (location.hash === hash) renderRoute();
+    else location.hash = hash;
+  }
+
+  /* ---------- header ---------- */
+
+  function updateHeader(route) {
+    var r = route || parseRoute();
+    var links = document.querySelectorAll('.topnav a');
+    Array.prototype.forEach.call(links, function (a) {
+      var active = a.dataset.nav === 'notes' ? r.name === 'notes' : r.name !== 'notes';
+      a.classList.toggle('active', active);
+      if (active) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+    });
+    var n = totalMarks();
+    var badge = document.getElementById('markCount');
+    badge.textContent = String(n);
+    badge.hidden = n === 0;
+  }
+
+  /* ---------- restore sidebar / popups ---------- */
+
+  function closePopover() {
+    ui.popover = null;
+    popover.hidden = true;
+    popover.innerHTML = '';
+  }
+
+  function hideToolbar() {
+    ui.pendingSel = null;
+    toolbar.hidden = true;
+    toolbar.innerHTML = '';
+  }
+
+  function openSidebar() {
+    ui.sidebarOpen = true;
+    var sb = document.getElementById('sidebar');
+    if (sb) sb.classList.add('open');
+    overlay.hidden = false;
+  }
+
+  function closeSidebar() {
+    if (!ui.sidebarOpen) return;
+    ui.sidebarOpen = false;
+    var sb = document.getElementById('sidebar');
+    if (sb) sb.classList.remove('open');
+    overlay.hidden = true;
+  }
+
+  /* ---------- library view ---------- */
+
+  function sectionUnitText(text, section) {
+    var n = section.passages.filter(function (p) { return p.kind !== 'heading'; }).length;
+    if (text.id === 'bhagavad-gita') return n + ' verses';
+    return n + (n === 1 ? ' passage' : ' passages');
+  }
+
+  function renderLibrary() {
+    var totalSections = 0, totalPassages = 0;
+    texts.forEach(function (t) {
+      totalSections += t.sections.length;
+      t.sections.forEach(function (s) {
+        totalPassages += s.passages.filter(function (p) { return p.kind !== 'heading'; }).length;
+      });
+    });
+    var n = totalMarks();
+
+    var html = '<section class="hero">' +
+      '<p class="hero-kicker">Hindu scriptures &middot; offline study</p>' +
+      '<h1 class="hero-title">Read slowly. <em>Mark what speaks.</em></h1>' +
+      '<p class="hero-sub">The Bhagavad Gita and the twelve principal Upanishads, with highlights and study notes that stay with you on this device.</p>' +
+      '<div class="hero-stats">' +
+      '<span><strong>' + texts.length + '</strong> scriptures</span>' +
+      '<span><strong>' + totalSections + '</strong> sections</span>' +
+      '<span><strong>' + totalPassages.toLocaleString() + '</strong> passages</span>' +
+      (n ? '<span><strong>' + n + '</strong> notes &amp; highlights saved</span>' : '') +
+      '</div></section>';
+
+    var lr = marks.lastRead;
+    if (lr && textById[lr.textId]) {
+      var lt = textById[lr.textId];
+      var lsec = lt.sections.find(function (s) { return s.id === lr.sectionId; }) || lt.sections[0];
+      html += '<a class="continue-card" href="' + linkRead(lt.id, lsec.id) + '">' +
+        '<span class="continue-icon" aria-hidden="true">&#9654;</span>' +
+        '<span class="continue-text"><span class="continue-label">Continue reading</span>' +
+        '<span class="continue-title">' + esc(lt.title) + (lsec.title !== lt.title ? ' &middot; ' + esc(lsec.title) : '') + '</span></span>' +
+        '<span class="continue-arrow" aria-hidden="true">&rarr;</span></a>';
+    }
+
+    html += '<h2 class="library-label">The library</h2><div class="card-grid">';
+    texts.forEach(function (t) {
+      var targetSection = (lr && lr.textId === t.id && t.sections.some(function (s) { return s.id === lr.sectionId; }))
+        ? lr.sectionId : t.sections[0].id;
+      var at = (lr && lr.textId === t.id && targetSection === lr.sectionId) ? lr.at : null;
+      var count = marksForText(t.id);
+      var nSections = t.sections.length;
+      html += '<a class="text-card" href="' + linkRead(t.id, targetSection, at) + '">' +
+        (t.nativeTitle ? '<span class="card-native" lang="sa">' + esc(t.nativeTitle) + '</span>' : '') +
+        '<span class="card-cat">' + esc(t.category) + '</span>' +
+        '<h2>' + esc(t.title) + '</h2>' +
+        '<p class="card-desc">' + esc(t.description || '') + '</p>' +
+        '<p class="card-meta">' + esc(t.translator) + ' &middot; ' + nSections + (nSections === 1 ? ' section' : ' sections') + '</p>' +
+        '<span class="card-foot"><span class="card-count">' + (count ? '<span class="pill">' + count + ' in notebook</span>' : 'Not started') + '</span>' +
+        '<span class="card-open">Open &rarr;</span></span></a>';
+    });
+    html += '</div>';
+
+    view.innerHTML = html;
+    document.title = 'Shruti — Scripture Reading & Study';
+  }
+
+  /* ---------- reader view ---------- */
+
+  function notesInnerHTML(key) {
+    var list = marks.notes[key] || [];
+    if (!list.length) return '';
+    return list.map(function (n) {
+      return '<div class="note-card">' +
+        '<div class="note-top"><span class="note-tag">Note</span><time>' + esc(fmtDate(n.createdAt)) + '</time>' +
+        '<button class="iconbtn" data-action="delete-note" data-key="' + attr(key) + '" data-note="' + attr(n.id) + '" aria-label="Delete note" title="Delete note">&#10005;</button></div>' +
+        (n.quote ? '<blockquote class="note-quote">&ldquo;' + esc(n.quote) + '&rdquo;</blockquote>' : '') +
+        '<p class="note-text">' + esc(n.text).replace(/\n/g, '<br>') + '</p>' +
+        '</div>';
+    }).join('');
+  }
+
+  function composerHTML(quote, key) {
+    return '<div class="composer-card">' +
+      (quote ? '<blockquote class="note-quote">&ldquo;' + esc(quote) + '&rdquo;</blockquote>' : '') +
+      '<textarea class="composer-input" data-composer-input placeholder="Write your note&hellip;" rows="3" aria-label="Note text"></textarea>' +
+      '<div class="composer-actions">' +
+      '<button class="btn btn-primary" data-action="save-note" data-key="' + attr(key) + '">Save note</button>' +
+      '<button class="btn btn-ghost" data-action="cancel-note">Cancel</button>' +
+      '<span class="composer-hint">Ctrl+Enter to save</span>' +
+      '</div></div>';
+  }
+
+  function highlightHTML(plain, ranges) {
+    if (!ranges || !ranges.length) return esc(plain);
+    var sorted = ranges.slice().sort(function (a, b) { return a.start - b.start; });
+    var out = '', pos = 0;
+    sorted.forEach(function (r) {
+      if (r.start < pos || r.end <= r.start) return;
+      if (r.start > pos) out += esc(plain.slice(pos, r.start));
+      out += '<mark class="hl hl-' + esc(r.color) + '" data-start="' + r.start + '" data-end="' + r.end + '">' +
+        esc(plain.slice(r.start, r.end)) + '</mark>';
+      pos = r.end;
+    });
+    if (pos < plain.length) out += esc(plain.slice(pos));
+    return out;
+  }
+
+  function hasFullRange(key, len, color) {
+    return (marks.highlights[key] || []).some(function (r) { return r.start === 0 && r.end === len && r.color === color; });
+  }
+
+  function passageHTML(text, section, p) {
+    if (p.kind === 'heading') return '<h3 class="block-heading">' + esc(p.text) + '</h3>';
+    var key = pkey(text.id, section.id, p.id);
+    var ranges = marks.highlights[key];
+    var labelPrefix = p.kind === 'verse' ? 'Verse' : 'Passage';
+    var composing = ui.composer && ui.composer.key === key;
+    var html = '<article class="passage" data-key="' + attr(key) + '" data-passage="' + attr(p.id) + '">';
+    if (p.label) html += '<div class="passage-label">' + labelPrefix + ' ' + esc(p.label) + '</div>';
+    html += '<div class="passage-text">' + highlightHTML(p.text, ranges) + '</div>';
+    if (text.hasSanskrit && marks.prefs.sanskrit && p.sanskrit) {
+      html += '<div class="passage-sanskrit" lang="sa">' + esc(p.sanskrit).replace(/\n/g, '<br>') + '</div>';
+    }
+    if (text.hasSanskrit && marks.prefs.translit && p.transliteration) {
+      html += '<div class="passage-translit">' + esc(p.transliteration).replace(/\n/g, '<br>') + '</div>';
+    }
+    if (text.hasSanskrit && marks.prefs.alt && p.alt) {
+      html += '<div class="passage-alt"><span class="alt-tag">' + esc(text.secondTranslator || 'Alternate translation') + '</span>' + esc(p.alt) + '</div>';
+    }
+    html += '<div class="passage-actions"><span class="swatches">';
+    COLORS.forEach(function (c) {
+      html += '<button class="dot dot-' + c.id + (hasFullRange(key, p.text.length, c.id) ? ' is-on' : '') +
+        '" data-action="mark-passage" data-key="' + attr(key) + '" data-color="' + c.id +
+        '" title="Highlight this whole passage in ' + c.label + '" aria-label="Highlight this whole passage in ' + c.label + '"></button>';
+    });
+    html += '</span><button class="action-btn" data-action="compose-note" data-key="' + attr(key) + '">+ Note</button></div>';
+    html += '<div class="passage-composer">' + (composing ? composerHTML(ui.composer.quote, key) : '') + '</div>';
+    html += '<div class="passage-notes">' + notesInnerHTML(key) + '</div>';
+    html += '</article>';
+    return html;
+  }
+
+  function renderReader(route, keepScroll) {
+    var text = getText(route.textId);
+    if (!text) {
+      view.innerHTML = '<div class="error-panel"><h1>Scripture not found</h1><p>This text is not in the library. <a href="#/">Go back to the library</a>.</p></div>';
+      return;
+    }
+    var section = null;
+    if (route.sectionId) section = text.sections.find(function (s) { return s.id === route.sectionId; }) || null;
+    if (!section && marks.lastRead && marks.lastRead.textId === text.id) {
+      section = text.sections.find(function (s) { return s.id === marks.lastRead.sectionId; }) || null;
+    }
+    if (!section) section = text.sections[0];
+    var si = text.sections.indexOf(section);
+
+    marks.lastRead = { textId: text.id, sectionId: section.id, at: route.at || null };
+    saveMarks();
+
+    var html = '<div class="reader">';
+    // sidebar
+    html += '<aside class="sidebar" id="sidebar" aria-label="Contents">' +
+      '<a class="side-back" href="#/">&larr; Library</a>' +
+      '<h2 class="side-title">' + esc(text.title) + '</h2>' +
+      (text.nativeTitle ? '<p class="side-native" lang="sa">' + esc(text.nativeTitle) + '</p>' : '') +
+      '<p class="side-label">Contents</p><nav class="section-list">';
+    text.sections.forEach(function (s, idx) {
+      html += '<a href="' + linkRead(text.id, s.id) + '"' + (s.id === section.id ? ' class="current" aria-current="true"' : '') + '>' +
+        '<span class="sec-num">' + String(idx + 1).padStart(2, '0') + '</span><span>' + esc(s.title) + '</span></a>';
+    });
+    html += '</nav><a class="side-notes" href="#/notes?text=' + encodeURIComponent(text.id) + '">Notes &amp; highlights on this text</a></aside>';
+
+    // main
+    html += '<div class="reader-main">' +
+      '<button class="contents-btn" data-action="toggle-sidebar" aria-label="Show contents">&#9776; Contents</button>' +
+      '<header class="section-head"><p class="crumb">' + (section.title === text.title
+        ? esc(text.category) + ' &middot; ' + esc(text.translator)
+        : esc(text.title) + (text.nativeTitle ? ' &middot; <span lang="sa">' + esc(text.nativeTitle) + '</span>' : '')) + '</p>' +
+      '<h1>' + esc(section.title) + '</h1>' +
+      (section.subtitle ? '<p class="section-sub">' + esc(section.subtitle) + '</p>' : '') + '</header>';
+
+    var prefs = [];
+    if (text.hasSanskrit) {
+      prefs.push({ id: 'sanskrit', label: 'Sanskrit' });
+      prefs.push({ id: 'translit', label: 'Transliteration' });
+      if (text.secondTranslator) prefs.push({ id: 'alt', label: 'Second translation' });
+    }
+    if (prefs.length) {
+      html += '<div class="prefs" role="group" aria-label="Reading options"><span class="prefs-label">Show</span>';
+      prefs.forEach(function (p) {
+        html += '<button class="pref-btn" data-action="toggle-pref" data-pref="' + p.id + '" aria-pressed="' + (marks.prefs[p.id] ? 'true' : 'false') + '">' + esc(p.label) + '</button>';
+      });
+      html += '</div>';
+    }
+
+    html += '<div class="passages">';
+    section.passages.forEach(function (p) { html += passageHTML(text, section, p); });
+    html += '</div>';
+
+    html += '<nav class="section-nav" aria-label="Sections">';
+    if (si > 0) {
+      html += '<a class="sec-link prev" href="' + linkRead(text.id, text.sections[si - 1].id) + '"><small>&larr; Previous</small><strong>' + esc(text.sections[si - 1].title) + '</strong></a>';
+    }
+    if (si < text.sections.length - 1) {
+      html += '<a class="sec-link next" href="' + linkRead(text.id, text.sections[si + 1].id) + '"><small>Next &rarr;</small><strong>' + esc(text.sections[si + 1].title) + '</strong></a>';
+    }
+    html += '</nav></div></div>';
+
+    view.innerHTML = html;
+    document.title = (section.title === text.title ? text.title : section.title + ' · ' + text.title) + ' — Shruti';
+
+    var compInput = view.querySelector('.composer-input');
+    if (compInput) {
+      compInput.focus();
+      try { compInput.setSelectionRange(compInput.value.length, compInput.value.length); } catch (e) { /* noop */ }
+    }
+
+    if (route.at) {
+      var target = view.querySelector('article.passage[data-passage="' + selEsc(route.at) + '"]');
+      if (target) {
+        requestAnimationFrame(function () {
+          target.scrollIntoView({ block: 'center' });
+          target.classList.add('flash');
+          setTimeout(function () { target.classList.remove('flash'); }, 1900);
+        });
+      }
+    } else if (!keepScroll) {
+      window.scrollTo(0, 0);
+    }
+  }
+
+  function refreshPassage(key) {
+    var info = passageIndex.get(key);
+    if (!info) return;
+    var text = getText(info.textId);
+    var section = text && text.sections[info.sectionIndex];
+    var p = section && section.passages.find(function (x) { return x.id === info.passageId && x.kind !== 'heading'; });
+    var art = view.querySelector('article.passage[data-key="' + selEsc(key) + '"]');
+    if (!p || !art) return;
+    var textEl = art.querySelector('.passage-text');
+    if (textEl) textEl.innerHTML = highlightHTML(p.text, marks.highlights[key]);
+    var swatches = art.querySelectorAll('[data-action="mark-passage"]');
+    Array.prototype.forEach.call(swatches, function (b) {
+      b.classList.toggle('is-on', hasFullRange(key, p.text.length, b.dataset.color));
+    });
+  }
+
+  function refreshNotesFor(key) {
+    var art = view.querySelector('article.passage[data-key="' + selEsc(key) + '"]');
+    if (!art) return;
+    var box = art.querySelector('.passage-notes');
+    if (box) box.innerHTML = notesInnerHTML(key);
+  }
+
+  /* ---------- marks mutations ---------- */
+
+  function addHighlight(key, start, end, color) {
+    var info = passageIndex.get(key);
+    if (!info || end <= start) return false;
+    var next = [];
+    (marks.highlights[key] || []).forEach(function (r) {
+      if (r.end <= start || r.start >= end) next.push(r);
+      else {
+        if (r.start < start) next.push({ start: r.start, end: start, color: r.color, text: info.text.slice(r.start, start), createdAt: r.createdAt });
+        if (r.end > end) next.push({ start: end, end: r.end, color: r.color, text: info.text.slice(end, r.end), createdAt: r.createdAt });
+      }
+    });
+    next.push({ start: start, end: end, color: color, text: info.text.slice(start, end), createdAt: Date.now() });
+    next.sort(function (a, b) { return a.start - b.start; });
+    marks.highlights[key] = next;
+    saveMarks();
+    return true;
+  }
+
+  function handleMarkPassage(key, color) {
+    var info = passageIndex.get(key);
+    if (!info) return;
+    var len = info.text.length;
+    var ranges = marks.highlights[key] || [];
+    var full = ranges.find(function (r) { return r.start === 0 && r.end === len; });
+    if (full && full.color === color) {
+      var rest = ranges.filter(function (r) { return r !== full; });
+      if (rest.length) marks.highlights[key] = rest; else delete marks.highlights[key];
+      saveMarks();
+    } else if (full) {
+      full.color = color;
+      saveMarks();
+    } else {
+      addHighlight(key, 0, len, color);
+    }
+    refreshPassage(key);
+    updateHeader();
+  }
+
+  function recolorHighlight(key, start, end, color) {
+    var r = (marks.highlights[key] || []).find(function (x) { return x.start === start && x.end === end; });
+    if (!r) return;
+    r.color = color;
+    saveMarks();
+    closePopover();
+    refreshPassage(key);
+    if (parseRoute().name === 'notes') updateNotesResults();
+  }
+
+  function removeHighlight(key, start, end) {
+    var ranges = (marks.highlights[key] || []).filter(function (r) { return !(r.start === start && r.end === end); });
+    if (ranges.length) marks.highlights[key] = ranges; else delete marks.highlights[key];
+    saveMarks();
+    closePopover();
+    refreshPassage(key);
+    updateHeader();
+    if (parseRoute().name === 'notes') updateNotesResults();
+  }
+
+  function openComposer(key, quote) {
+    hideToolbar();
+    closePopover();
+    var art = view.querySelector('article.passage[data-key="' + selEsc(key) + '"]');
+    if (!art) return;
+    ui.composer = { key: key, quote: quote || null };
+    var box = art.querySelector('.passage-composer');
+    if (box) {
+      box.innerHTML = composerHTML(ui.composer.quote, key);
+      var input = box.querySelector('.composer-input');
+      if (input) {
+        input.focus();
+        art.scrollIntoView({ block: 'nearest' });
+      }
+    }
+  }
+
+  function closeComposer() {
+    ui.composer = null;
+    Array.prototype.forEach.call(view.querySelectorAll('.passage-composer'), function (box) { box.innerHTML = ''; });
+  }
+
+  function saveComposer(key) {
+    var art = view.querySelector('article.passage[data-key="' + selEsc(key) + '"]');
+    if (!art) return;
+    var input = art.querySelector('.composer-input');
+    var text = input ? input.value.trim() : '';
+    if (!text) { if (input) input.focus(); return; }
+    var quote = ui.composer && ui.composer.key === key ? ui.composer.quote : null;
+    var list = marks.notes[key] || [];
+    list.push({
+      id: 'n' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+      text: text,
+      quote: quote || null,
+      createdAt: Date.now()
+    });
+    marks.notes[key] = list;
+    saveMarks();
+    ui.composer = null;
+    var box = art.querySelector('.passage-composer');
+    if (box) box.innerHTML = '';
+    var notesBox = art.querySelector('.passage-notes');
+    if (notesBox) notesBox.innerHTML = notesInnerHTML(key);
+    updateHeader();
+  }
+
+  function deleteNote(key, noteId) {
+    var rest = (marks.notes[key] || []).filter(function (n) { return n.id !== noteId; });
+    if (rest.length) marks.notes[key] = rest; else delete marks.notes[key];
+    saveMarks();
+    refreshNotesFor(key);
+    updateHeader();
+    if (parseRoute().name === 'notes') updateNotesResults();
+  }
+
+  /* ---------- selection toolbar ---------- */
+
+  function closestPassage(node) {
+    var el = node && (node.nodeType === 1 ? node : node.parentElement);
+    return el && el.closest ? el.closest('article.passage') : null;
+  }
+
+  function textOffset(container, node, offset) {
+    var pre = document.createRange();
+    pre.selectNodeContents(container);
+    pre.setEnd(node, offset);
+    return pre.toString().length;
+  }
+
+  function getSelectionInfo() {
+    var sel = window.getSelection();
+    if (!sel || sel.isCollapsed || !sel.rangeCount) return null;
+    if (!String(sel).trim()) return null;
+    var range = sel.getRangeAt(0);
+    var startEl = closestPassage(range.startContainer);
+    var endEl = closestPassage(range.endContainer);
+    if (!startEl || !endEl || startEl !== endEl) return null;
+    var key = startEl.dataset.key;
+    var info = passageIndex.get(key);
+    if (!info) return null;
+    var textEl = startEl.querySelector('.passage-text');
+    if (!textEl || !textEl.contains(range.startContainer) || !textEl.contains(range.endContainer)) return null;
+    var start = textOffset(textEl, range.startContainer, range.startOffset);
+    var end = textOffset(textEl, range.endContainer, range.endOffset);
+    if (end <= start) return null;
+    var plain = info.text;
+    var s = start, e = end;
+    while (s < e && /\s/.test(plain[s])) s++;
+    while (e > s && /\s/.test(plain[e - 1])) e--;
+    if (e <= s) return null;
+    return { key: key, start: s, end: e, text: plain.slice(s, e), rect: range.getBoundingClientRect() };
+  }
+
+  function showToolbar(info) {
+    toolbar.hidden = false;
+    var html = '';
+    COLORS.forEach(function (c) {
+      html += '<button class="dot dot-' + c.id + '" data-sel-color="' + c.id + '" title="Highlight in ' + c.label + '" aria-label="Highlight in ' + c.label + '"></button>';
+    });
+    html += '<button class="sel-note" data-sel-note="1">+ Note</button>';
+    toolbar.innerHTML = html;
+    var w = toolbar.offsetWidth, h = toolbar.offsetHeight;
+    var r = info.rect;
+    var left = r.left + r.width / 2 - w / 2;
+    left = Math.max(8, Math.min(window.innerWidth - w - 8, left));
+    var top = r.top - h - 10;
+    if (top < 60) top = Math.min(window.innerHeight - h - 8, r.bottom + 10);
+    toolbar.style.left = left + 'px';
+    toolbar.style.top = top + 'px';
+  }
+
+  function updateSelectionFromDom() {
+    var sel = window.getSelection();
+    if (!sel || sel.isCollapsed || !sel.rangeCount) { hideToolbar(); return; }
+    var node = sel.anchorNode;
+    var el = node && (node.nodeType === 1 ? node : node.parentElement);
+    if (el && el.closest && el.closest('textarea, input')) { hideToolbar(); return; }
+    var info = getSelectionInfo();
+    if (info) { ui.pendingSel = info; showToolbar(info); }
+    else hideToolbar();
+  }
+
+  function scheduleSelUpdate(delay) {
+    clearTimeout(selTimer);
+    selTimer = setTimeout(updateSelectionFromDom, delay == null ? 0 : delay);
+  }
+
+  function clearSelection() {
+    try { var s = window.getSelection(); if (s) s.removeAllRanges(); } catch (e) { /* noop */ }
+  }
+
+  /* ---------- highlight popover ---------- */
+
+  function openHighlightPopover(mark) {
+    var art = mark.closest('article.passage');
+    if (!art) return;
+    var key = art.dataset.key;
+    var start = Number(mark.dataset.start), end = Number(mark.dataset.end);
+    var hl = (marks.highlights[key] || []).find(function (r) { return r.start === start && r.end === end; });
+    if (!hl) return;
+    hideToolbar();
+    ui.popover = { key: key, start: start, end: end, text: hl.text };
+    var html = '<div class="pop-title">Highlight</div><div class="pop-colors">';
+    COLORS.forEach(function (c) {
+      html += '<button class="dot dot-' + c.id + (c.id === hl.color ? ' is-on' : '') + '" data-action="recolor-highlight" data-color="' + c.id +
+        '" title="Change to ' + c.label + '" aria-label="Change highlight to ' + c.label + '"></button>';
+    });
+    html += '</div><button class="pop-btn" data-action="note-from-highlight">Add note about this</button>' +
+      '<button class="pop-btn danger" data-action="remove-highlight">Remove highlight</button>';
+    popover.innerHTML = html;
+    popover.hidden = false;
+    var rect = mark.getBoundingClientRect();
+    var w = popover.offsetWidth, h = popover.offsetHeight;
+    var left = Math.max(8, Math.min(window.innerWidth - w - 8, rect.left));
+    var top = rect.bottom + 8;
+    if (top + h > window.innerHeight - 8) top = Math.max(8, rect.top - h - 8);
+    popover.style.left = left + 'px';
+    popover.style.top = top + 'px';
+  }
+
+  /* ---------- notes view ---------- */
+
+  function refLabel(info) {
+    var out = info.textTitle;
+    if (info.sectionTitle && info.sectionTitle !== info.textTitle) out += ' · ' + info.sectionTitle;
+    if (info.label) out += ' · ' + (info.kind === 'verse' ? 'Verse ' : 'Passage ') + info.label;
+    return out;
+  }
+
+  function buildEntries() {
+    var f = ui.notesFilter;
+    var needle = f.q.trim().toLowerCase();
+    var out = [];
+    var k, i, info;
+    if (f.kind !== 'notes') {
+      for (k in marks.highlights) {
+        if (!Object.prototype.hasOwnProperty.call(marks.highlights, k)) continue;
+        info = passageIndex.get(k);
+        if (!info) continue;
+        var list = marks.highlights[k];
+        for (i = 0; i < list.length; i++) {
+          var h = list[i];
+          out.push({
+            type: 'highlight', key: k, info: info, text: h.text, color: h.color,
+            start: h.start, end: h.end, createdAt: h.createdAt || 0
+          });
+        }
+      }
+    }
+    if (f.kind !== 'highlights') {
+      for (k in marks.notes) {
+        if (!Object.prototype.hasOwnProperty.call(marks.notes, k)) continue;
+        info = passageIndex.get(k);
+        if (!info) continue;
+        var nlist = marks.notes[k];
+        for (i = 0; i < nlist.length; i++) {
+          var n = nlist[i];
+          out.push({
+            type: 'note', key: k, info: info, text: n.text, quote: n.quote || '',
+            id: n.id, createdAt: n.createdAt || 0
+          });
+        }
+      }
+    }
+    out = out.filter(function (e) {
+      if (f.textId && e.info.textId !== f.textId) return false;
+      if (e.type === 'highlight' && f.kind !== 'notes' && f.color !== 'all' && e.color !== f.color) return false;
+      if (needle) {
+        var hay = [e.text, e.quote || '', e.info.text, refLabel(e.info)].join(' ').toLowerCase();
+        if (hay.indexOf(needle) === -1) return false;
+      }
+      return true;
+    });
+    out.sort(function (a, b) { return b.createdAt - a.createdAt; });
+    return out;
+  }
+
+  function entryHTML(e) {
+    var info = e.info;
+    if (e.type === 'highlight') {
+      return '<article class="entry">' +
+        '<div class="entry-top"><span class="entry-badge"><span class="dot dot-' + esc(e.color) + '"></span>Highlight</span><time>' + esc(fmtDate(e.createdAt)) + '</time></div>' +
+        '<p class="entry-quote-wrap"><span class="entry-quote hl-' + esc(e.color) + '">' + esc(e.text) + '</span></p>' +
+        '<div class="entry-foot"><button class="linkbtn" data-action="notes-open" data-key="' + attr(e.key) + '">' + esc(refLabel(info)) + '</button>' +
+        '<button class="rm-btn" data-action="delete-highlight" data-key="' + attr(e.key) + '" data-start="' + e.start + '" data-end="' + e.end + '">Remove</button></div></article>';
+    }
+    return '<article class="entry">' +
+      '<div class="entry-top"><span class="entry-badge">Note</span><time>' + esc(fmtDate(e.createdAt)) + '</time></div>' +
+      (e.quote ? '<blockquote class="note-quote">&ldquo;' + esc(e.quote) + '&rdquo;</blockquote>' : '') +
+      '<p class="entry-note">' + esc(e.text).replace(/\n/g, '<br>') + '</p>' +
+      '<div class="entry-foot"><button class="linkbtn" data-action="notes-open" data-key="' + attr(e.key) + '">' + esc(refLabel(info)) + '</button>' +
+      '<button class="rm-btn" data-action="delete-note" data-key="' + attr(e.key) + '" data-note="' + attr(e.id) + '">Remove</button></div></article>';
+  }
+
+  function emptyNotesHTML() {
+    var f = ui.notesFilter;
+    var filtered = f.q.trim() || f.textId || f.kind !== 'all' || f.color !== 'all';
+    if (filtered) {
+      return '<div class="empty"><p class="empty-title">Nothing matches those filters</p><p>Try a different word, or widen the filters above.</p></div>';
+    }
+    return '<div class="empty"><p class="empty-title">No notes or highlights yet</p>' +
+      '<p>Open a passage, select text to highlight it, or press &ldquo;+ Note&rdquo; under any verse. Everything you save shows up here.</p>' +
+      '<a class="btn btn-primary" href="#/">Go to the library</a></div>';
+  }
+
+  function updateNotesResults() {
+    var entriesEl = document.getElementById('entries');
+    if (!entriesEl) return;
+    var entries = buildEntries();
+    var countEl = document.getElementById('resultsCount');
+    if (countEl) {
+      countEl.textContent = entries.length
+        ? entries.length + (entries.length === 1 ? ' entry' : ' entries') + ' shown'
+        : '';
+    }
+    entriesEl.innerHTML = entries.length ? entries.map(entryHTML).join('') : emptyNotesHTML();
+  }
+
+  function renderNotes(route) {
+    ui.notesFilter = {
+      q: '',
+      textId: route.textId && textById[route.textId] ? route.textId : '',
+      kind: 'all',
+      color: 'all'
+    };
+    var f = ui.notesFilter;
+    var html = '<section class="notes-view">' +
+      '<header class="notes-head"><h1>Your study notebook</h1>' +
+      '<p class="notes-sub">Every highlight and note you make is listed here. Search the words you wrote or marked, and filter by scripture or color.</p></header>' +
+      '<div class="notes-controls">' +
+      '<div class="search-wrap"><span class="search-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg></span>' +
+      '<input type="search" id="noteSearch" placeholder="Search notes, highlights, and verses&hellip;" value="" aria-label="Search notes and highlights" autocomplete="off"></div>' +
+      '<div class="filter-row">' +
+      '<label class="field"><span>Scripture</span><select id="filterText"><option value="">All scriptures</option>' +
+      texts.map(function (t) {
+        return '<option value="' + attr(t.id) + '"' + (t.id === f.textId ? ' selected' : '') + '>' + esc(t.title) + '</option>';
+      }).join('') + '</select></label>' +
+      '<label class="field"><span>Show</span><select id="filterKind">' +
+      '<option value="all">Notes &amp; highlights</option><option value="notes">Notes only</option><option value="highlights">Highlights only</option>' +
+      '</select></label></div>' +
+      '<div class="color-filter" id="colorFilter"><span class="cf-label">Highlight color</span>' +
+      '<button class="chip" data-action="filter-color" data-color="all" aria-pressed="true">All colors</button>' +
+      COLORS.map(function (c) {
+        return '<button class="chip" data-action="filter-color" data-color="' + c.id + '" aria-pressed="false"><span class="dot dot-' + c.id + '"></span>' + c.label + '</button>';
+      }).join('') + '</div></div>' +
+      '<div class="results-head"><span id="resultsCount"></span></div>' +
+      '<div class="entries" id="entries"></div></section>';
+    view.innerHTML = html;
+    document.title = 'Notes — Shruti';
+    updateNotesResults();
+    window.scrollTo(0, 0);
+  }
+
+  function openFromNotes(key) {
+    var info = passageIndex.get(key);
+    if (!info) return;
+    ui.composer = null;
+    navigate(linkRead(info.textId, info.sectionId, info.passageId));
+  }
+
+  /* ---------- routing ---------- */
+
+  function renderRoute(opts) {
+    opts = opts || {};
+    closePopover();
+    hideToolbar();
+    overlay.hidden = true;
+    ui.sidebarOpen = false;
+    var route = parseRoute();
+    updateHeader(route);
+    if (route.name === 'reader') {
+      renderReader(route, !!opts.keepScroll);
+    } else if (route.name === 'notes') {
+      ui.composer = null;
+      renderNotes(route);
+    } else {
+      ui.composer = null;
+      renderLibrary();
+      window.scrollTo(0, 0);
+    }
+  }
+
+  /* ---------- events ---------- */
+
+  function onViewClick(e) {
+    var sideA = e.target.closest ? e.target.closest('#sidebar a') : null;
+    if (sideA) {
+      var href = sideA.getAttribute('href');
+      closeSidebar();
+      if (href === location.hash) { e.preventDefault(); return; }
+    }
+
+    var mark = e.target.closest ? e.target.closest('mark.hl') : null;
+    if (mark) {
+      var s = window.getSelection();
+      if (s && !s.isCollapsed) return;
+      openHighlightPopover(mark);
+      return;
+    }
+
+    var el = e.target.closest ? e.target.closest('[data-action]') : null;
+    if (!el) return;
+    var action = el.dataset.action;
+    var key = el.dataset.key;
+
+    if (action === 'toggle-sidebar') {
+      if (ui.sidebarOpen) closeSidebar(); else openSidebar();
+    } else if (action === 'toggle-pref') {
+      var pref = el.dataset.pref;
+      marks.prefs[pref] = !marks.prefs[pref];
+      saveMarks();
+      var y = window.scrollY;
+      renderRoute({ keepScroll: true });
+      requestAnimationFrame(function () { window.scrollTo(0, y); });
+    } else if (action === 'mark-passage') {
+      handleMarkPassage(key, el.dataset.color);
+    } else if (action === 'compose-note') {
+      openComposer(key, null);
+    } else if (action === 'save-note') {
+      saveComposer(key);
+    } else if (action === 'cancel-note') {
+      closeComposer();
+    } else if (action === 'delete-note') {
+      deleteNote(key, el.dataset.note);
+    } else if (action === 'delete-highlight') {
+      removeHighlight(key, Number(el.dataset.start), Number(el.dataset.end));
+    } else if (action === 'notes-open') {
+      openFromNotes(key);
+    } else if (action === 'filter-color') {
+      ui.notesFilter.color = el.dataset.color;
+      Array.prototype.forEach.call(view.querySelectorAll('#colorFilter .chip'), function (b) {
+        b.setAttribute('aria-pressed', b.dataset.color === ui.notesFilter.color ? 'true' : 'false');
+      });
+      updateNotesResults();
+    }
+  }
+
+  function onToolbarClick(e) {
+    var noteBtn = e.target.closest('[data-sel-note]');
+    var colorBtn = e.target.closest('[data-sel-color]');
+    if (!noteBtn && !colorBtn) return;
+    var sel = ui.pendingSel;
+    if (!sel) return;
+    e.preventDefault();
+    if (noteBtn) {
+      hideToolbar();
+      clearSelection();
+      openComposer(sel.key, sel.text);
+    } else if (colorBtn) {
+      addHighlight(sel.key, sel.start, sel.end, colorBtn.dataset.selColor);
+      hideToolbar();
+      clearSelection();
+      refreshPassage(sel.key);
+      updateHeader();
+    }
+  }
+
+  function onPopoverClick(e) {
+    var el = e.target.closest('[data-action]');
+    if (!el || !ui.popover) return;
+    var p = ui.popover;
+    var action = el.dataset.action;
+    if (action === 'recolor-highlight') {
+      recolorHighlight(p.key, p.start, p.end, el.dataset.color);
+    } else if (action === 'remove-highlight') {
+      removeHighlight(p.key, p.start, p.end);
+    } else if (action === 'note-from-highlight') {
+      var quote = p.text;
+      var key = p.key;
+      closePopover();
+      openComposer(key, quote);
+    }
+  }
+
+  function onDocPointerDown(e) {
+    if (e.target.closest && e.target.closest('#popover, mark.hl, #toolbar')) return;
+    if (ui.popover) closePopover();
+  }
+
+  function onDocPointerUp(e) {
+    if (e.target.closest && e.target.closest('#toolbar, #popover')) return;
+    scheduleSelUpdate(0);
+    scheduleSelUpdate(40);
+  }
+
+  function onKeyDown(e) {
+    if (e.key === 'Escape') {
+      if (ui.popover) { closePopover(); return; }
+      if (!toolbar.hidden) { hideToolbar(); return; }
+      if (ui.sidebarOpen) { closeSidebar(); return; }
+      if (ui.composer) { closeComposer(); return; }
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && ui.composer) {
+      var key = ui.composer.key;
+      if (view.querySelector('article.passage[data-key="' + selEsc(key) + '"] .composer-input')) {
+        e.preventDefault();
+        saveComposer(key);
+      }
+    }
+  }
+
+  function onViewInput(e) {
+    if (e.target && e.target.id === 'noteSearch') {
+      ui.notesFilter.q = e.target.value;
+      updateNotesResults();
+    }
+  }
+
+  function onViewChange(e) {
+    if (!e.target) return;
+    if (e.target.id === 'filterText') {
+      ui.notesFilter.textId = e.target.value;
+      updateNotesResults();
+    } else if (e.target.id === 'filterKind') {
+      ui.notesFilter.kind = e.target.value;
+      var cf = document.getElementById('colorFilter');
+      if (cf) cf.hidden = ui.notesFilter.kind === 'notes';
+      updateNotesResults();
+    }
+  }
+
+  function bindEvents() {
+    view.addEventListener('click', onViewClick);
+    view.addEventListener('input', onViewInput);
+    view.addEventListener('change', onViewChange);
+
+    toolbar.addEventListener('pointerdown', function (e) { e.preventDefault(); });
+    toolbar.addEventListener('click', onToolbarClick);
+    popover.addEventListener('pointerdown', function (e) { e.preventDefault(); });
+    popover.addEventListener('click', onPopoverClick);
+
+    overlay.addEventListener('click', closeSidebar);
+
+    document.addEventListener('pointerdown', onDocPointerDown, true);
+    document.addEventListener('pointerup', onDocPointerUp);
+    document.addEventListener('touchstart', function () { scheduleSelUpdate(120); }, { passive: true });
+    document.addEventListener('keyup', function (e) {
+      if (e.shiftKey || /^(Shift|Arrow|Home|End|Page)/.test(e.key)) scheduleSelUpdate(10);
+    });
+    document.addEventListener('selectionchange', function () {
+      clearTimeout(selTimer);
+      selTimer = setTimeout(updateSelectionFromDom, 150);
+    });
+    document.addEventListener('keydown', onKeyDown);
+
+    window.addEventListener('scroll', function () {
+      if (ui.popover) closePopover();
+      if (!toolbar.hidden) scheduleSelUpdate(0);
+    }, { passive: true });
+
+    window.addEventListener('resize', function () {
+      hideToolbar();
+      closePopover();
+    });
+
+    window.addEventListener('hashchange', function () {
+      ui.composer = null;
+      renderRoute();
+    });
+
+    window.addEventListener('beforeunload', saveMarks);
+  }
+
+  /* ---------- boot ---------- */
+
+  function registerServiceWorker() {
+    if (!('serviceWorker' in navigator)) return;
+    if (location.protocol !== 'https:' && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') return;
+    function doRegister() {
+      navigator.serviceWorker.register('sw.js').catch(function () { /* offline features unavailable */ });
+    }
+    if (document.readyState === 'complete') doRegister();
+    else window.addEventListener('load', doRegister);
+  }
+
+  function showError() {
+    view.innerHTML = '<div class="error-panel"><h1>The library could not load</h1>' +
+      '<p>Check your connection and reload the page. If you opened the file directly, serve the folder over HTTP instead.</p></div>';
+  }
+
+  async function init() {
+    marks = loadMarks();
+    try {
+      var res = await fetch('data/library.json');
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      library = await res.json();
+    } catch (e) {
+      showError();
+      return;
+    }
+    buildIndex();
+    bindEvents();
+    renderRoute();
+    registerServiceWorker();
+  }
+
+  init();
+})();

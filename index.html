@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Shruti — Scripture Reading &amp; Study</title>
+  <meta name="description" content="Read Hindu scriptures, highlight passages, and keep searchable study notes. Works offline.">
+  <meta name="theme-color" content="#7a2e1d">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Shruti">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#/" aria-label="Shruti, go to library">
+      <span class="brand-mark" aria-hidden="true">ॐ</span>
+      <span class="brand-text">
+        <span class="brand-name">Shruti</span>
+        <span class="brand-sub">श्रुति</span>
+      </span>
+    </a>
+    <nav class="topnav" aria-label="Main">
+      <a href="#/" data-nav="library">Library</a>
+      <a href="#/notes" data-nav="notes">Notes <span class="badge" id="markCount" hidden>0</span></a>
+    </nav>
+  </header>
+
+  <main id="view" tabindex="-1">
+    <p class="loading">Loading the library…</p>
+  </main>
+
+  <footer class="site-footer">
+    <p>Public-domain translations: Bhagavad Gita by Shri Purohit Swami (1935), with Swami Sivananda as an alternate reading; the Principal Upanishads by F. Max Müller (1879, 1884). Your highlights and notes stay on this device.</p>
+  </footer>
+
+  <div id="toolbar" class="sel-toolbar" role="toolbar" aria-label="Selection actions" hidden></div>
+  <div id="popover" class="popover" role="dialog" aria-label="Highlight actions" hidden></div>
+  <div id="overlay" class="overlay" hidden></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
