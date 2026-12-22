@@ -18,7 +18,16 @@ const PRECACHE = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(VERSION).then((cache) => cache.addAll(PRECACHE)).then(async () => {
+    caches.open(VERSION).then((cache) =>
+      Promise.all(PRECACHE.map((url) => {
+        // 'reload' skips the browser HTTP cache, so a new worker never stores old files.
+        const req = new Request(url, { cache: 'reload' });
+        return fetch(req).then((res) => {
+          if (!res || !res.ok) throw new Error('Precache failed: ' + url);
+          return cache.put(req, res);
+        });
+      }))
+    ).then(async () => {
       // Builds before v4 activated right away and had no update prompt.
       // Take over once from those users; later versions wait for the Reload button.
       if (await caches.has('shruti-v3')) await self.skipWaiting();
