@@ -1,5 +1,5 @@
 /* Shruti service worker: keeps the app shell and scripture data available offline. */
-const VERSION = 'shruti-v4';
+const VERSION = 'shruti-b571d5d77a3b';
 const PRECACHE = [
   './',
   './index.html',
