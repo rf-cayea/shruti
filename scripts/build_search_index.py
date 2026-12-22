@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+"""Build the full-text search index for Shruti.
+
+Writes one compact shard per text to data/search/<textId>.json. Each shard holds:
+  sections: section ids used by the shard's passages
+  docs:     [sectionIndex, passageId, label, kind] for every searchable passage
+  terms:    folded word -> base64 delta-varint list of doc indexes
+
+Text comes from library.json (Gita, Upanishads) and data/texts (catalog texts).
+Only non-heading passages with an id are indexed, using the translation text
+plus the transliteration. Folding and stop words must match app.js.
+
+Usage:
+    python3 scripts/build_search_index.py
+"""
+import base64
+import collections
+import json
+import re
+import unicodedata
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+OUT_DIR = ROOT / "data" / "search"
+
+WORD_RE = re.compile(r"[A-Za-z0-9\u00C0-\u024F\u1E00-\u1EFF\u0900-\u097F]+")
+TOKEN_RE = re.compile(r"^(?:[a-z0-9]+|[\u0900-\u097f]+)$")
+
+# Keep in sync with STOP_WORDS in app.js.
+STOP_WORDS = set(
+    """a an the and or of to in is was were be been being that this these those it its
+    he she they them his her their you your we our us me my i as at by for from on with
+    not but if then than so such do does did done have has had will shall should would
+    can could may might must there here when where who whom which what how why all any
+    both each few more most other some no nor only own same too very just also into over
+    under about up out off again further once during before after above below between
+    through against because until while s t o""".split()
+)
+
+REPLACEMENTS = [
+    ("sh", "s"), ("ch", "c"), ("kh", "k"), ("gh", "g"),
+    ("th", "t"), ("dh", "d"), ("bh", "b"), ("ph", "p"),
+    ("aa", "a"), ("ee", "i"), ("oo", "u"),
+    ("ri", "r"), ("w", "v"),
+]
+
+
+def fold(s):
+    out = s.lower()
+    out = unicodedata.normalize("NFD", out)
+    out = re.sub("[\u0300-\u036f]", "", out)
+    for old, new in REPLACEMENTS:
+        out = out.replace(old, new)
+    return out
+
+
+def encode_postings(docs):
+    """Delta-varint encode sorted doc indexes, then base64."""
+    prev = 0
+    buf = bytearray()
+    for doc in docs:
+        v = doc - prev
+        prev = doc
+        while v >= 0x80:
+            buf.append((v & 0x7F) | 0x80)
+            v >>= 7
+        buf.append(v)
+    return base64.b64encode(bytes(buf)).decode("ascii")
+
+
+def build_shard(text_id, sections):
+    """sections: list of (section_id, passages). Returns shard dict and doc count."""
+    sec_ids = []
+    docs = []
+    postings = collections.defaultdict(list)
+    for sec_id, passages in sections:
+        for p in passages:
+            pid = p.get("id")
+            kind = p.get("kind") or "prose"
+            if kind == "heading" or not pid:
+                continue
+            if sec_id not in sec_ids:
+                sec_ids.append(sec_id)
+            si = sec_ids.index(sec_id)
+            doc_idx = len(docs)
+            docs.append([si, pid, p.get("label") or "", kind])
+            raw = (p.get("text") or "") + " " + (p.get("transliteration") or "")
+            seen = set()
+            for raw_word in WORD_RE.findall(raw):
+                if raw_word.lower() in STOP_WORDS:
+                    continue
+                word = fold(raw_word)
+                if len(word) < 2 or not TOKEN_RE.match(word) or word in seen:
+                    continue
+                seen.add(word)
+                postings[word].append(doc_idx)
+    terms = {w: encode_postings(ds) for w, ds in sorted(postings.items())}
+    return {"v": 1, "sections": sec_ids, "docs": docs, "terms": terms}, len(docs)
+
+
+def main():
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    catalog = json.loads((ROOT / "data" / "catalog.json").read_text(encoding="utf-8"))
+    library = json.loads((ROOT / "data" / "library.json").read_text(encoding="utf-8"))
+
+    texts = []
+    for t in catalog["texts"]:
+        sections = []
+        for s in t["sections"]:
+            data = json.loads((ROOT / "data" / "texts" / s["file"]).read_text(encoding="utf-8"))
+            sections.append((s["id"], data.get("passages", [])))
+        texts.append((t["id"], sections))
+    for t in library["texts"]:
+        sections = [(s["id"], s.get("passages", [])) for s in t["sections"]]
+        texts.append((t["id"], sections))
+
+    total_bytes = 0
+    total_docs = 0
+    total_terms = 0
+    expected = set()
+    for text_id, sections in texts:
+        shard, ndocs = build_shard(text_id, sections)
+        blob = json.dumps(shard, ensure_ascii=False, separators=(",", ":"))
+        (OUT_DIR / (text_id + ".json")).write_text(blob, encoding="utf-8")
+        expected.add(text_id + ".json")
+        total_bytes += len(blob.encode("utf-8"))
+        total_docs += ndocs
+        total_terms += len(shard["terms"])
+    for old in OUT_DIR.glob("*.json"):
+        if old.name not in expected:
+            old.unlink()
+    print(
+        f"search index: {len(texts)} shards, {total_docs} passages, "
+        f"{total_terms} term entries, {total_bytes / 1048576:.1f} MB"
+    )
+
+
+if __name__ == "__main__":
+    main()

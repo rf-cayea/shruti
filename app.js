@@ -30,6 +30,8 @@
   var marks = null;
   var renderSeq = 0;
   var sectionLoads = {};
+  var searchShards = {};
+  var searchTimer = null;
 
   var SEARCH_ICON = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>';
 
@@ -41,7 +43,12 @@
     notesFilter: { q: '', textId: '', kind: 'all', color: 'all' },
     encFilter: { q: '', cat: 'all' },
     lexFilter: { q: '', cat: 'all' },
-    eohFilter: { q: '', letter: 'A' }
+    eohFilter: { q: '', letter: 'A' },
+    search: {
+      q: '', scope: 'all', tokens: [], tokenSet: {}, seq: 0,
+      byText: {}, meta: {}, total: 0, shown: 60, loading: false,
+      failed: 0, scopeIds: [], doneCount: 0
+    }
   };
 
   var view = document.getElementById('view');
@@ -80,7 +87,8 @@
     return out
       .replace(/sh/g, 's').replace(/ch/g, 'c').replace(/kh/g, 'k').replace(/gh/g, 'g')
       .replace(/th/g, 't').replace(/dh/g, 'd').replace(/bh/g, 'b').replace(/ph/g, 'p')
-      .replace(/aa/g, 'a').replace(/ee/g, 'i').replace(/oo/g, 'u');
+      .replace(/aa/g, 'a').replace(/ee/g, 'i').replace(/oo/g, 'u')
+      .replace(/ri/g, 'r').replace(/w/g, 'v');
   }
 
   function teaser(text, n) {
@@ -236,6 +244,338 @@
     });
   }
 
+  /* ---------- full-text search ---------- */
+
+  // Keep in sync with STOP_WORDS in scripts/build_search_index.py.
+  var SEARCH_STOP = {};
+  ('a an the and or of to in is was were be been being that this these those it its ' +
+    'he she they them his her their you your we our us me my i as at by for from on with ' +
+    'not but if then than so such do does did done have has had will shall should would ' +
+    'can could may might must there here when where who whom which what how why all any ' +
+    'both each few more most other some no nor only own same too very just also into over ' +
+    'under about up out off again further once during before after above below between ' +
+    'through against because until while s t o').split(' ').forEach(function (w) { SEARCH_STOP[w] = 1; });
+
+  var SEARCH_WORD_RE = /[A-Za-z0-9\u00C0-\u024F\u1E00-\u1EFF\u0900-\u097F]+/g;
+  var SNIPPET_WORD_RE = /[A-Za-z0-9\u00C0-\u024F\u1E00-\u1EFF\u0900-\u097F]+/g;
+
+  function queryTokens(q) {
+    var out = [];
+    var found = String(q || '').match(SEARCH_WORD_RE) || [];
+    found.forEach(function (raw) {
+      if (SEARCH_STOP[raw.toLowerCase()]) return;
+      var w = fold(raw);
+      if (w.length < 2) return;
+      if (!/^(?:[a-z0-9]+|[\u0900-\u097f]+)$/.test(w)) return;
+      if (out.indexOf(w) === -1) out.push(w);
+    });
+    return out;
+  }
+
+  function loadSearchShard(textId) {
+    if (!searchShards[textId]) {
+      searchShards[textId] = fetch('data/search/' + encodeURIComponent(textId) + '.json')
+        .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+        .catch(function () { delete searchShards[textId]; return null; });
+    }
+    return searchShards[textId];
+  }
+
+  function decodePostings(b64) {
+    var bin = atob(b64);
+    var out = [], v = 0, shift = 0, prev = 0;
+    for (var i = 0; i < bin.length; i++) {
+      var b = bin.charCodeAt(i);
+      v |= (b & 0x7f) << shift;
+      if (b & 0x80) shift += 7;
+      else { prev += v; out.push(prev); v = 0; shift = 0; }
+    }
+    return out;
+  }
+
+  function intersectLists(lists) {
+    lists.sort(function (a, b) { return a.length - b.length; });
+    var res = lists[0];
+    for (var i = 1; i < lists.length && res.length; i++) {
+      var a = res, b = lists[i], out = [], x = 0, y = 0;
+      while (x < a.length && y < b.length) {
+        if (a[x] === b[y]) { out.push(a[x]); x++; y++; }
+        else if (a[x] < b[y]) x++; else y++;
+      }
+      res = out;
+    }
+    return res;
+  }
+
+  function searchKindWord(kind) {
+    return kind === 'verse' ? 'Verse' : (kind === 'purport' ? 'Purport' : 'Passage');
+  }
+
+  function searchOptionList() {
+    var h = '<option value="all">All scriptures</option>';
+    texts.forEach(function (t) {
+      h += '<option value="' + attr(t.id) + '"' + (ui.search.scope === t.id ? ' selected' : '') + '>' + esc(t.title) + '</option>';
+    });
+    return h;
+  }
+
+  function searchHintHTML(q) {
+    if (q) {
+      return '<div class="search-hint"><p>Type at least one word that is not a common word like &ldquo;the&rdquo; or &ldquo;and&rdquo;.</p></div>';
+    }
+    return '<div class="search-hint">' +
+      '<p>Type a word to search every scripture at once. Each result shows a short excerpt and opens the passage in the reader.</p>' +
+      '<p class="search-tips">Tips: punctuation and accents are ignored, so <em>moksha</em> finds <em>mokṣa</em>. Several words must all appear in the same passage. Sanskrit words are matched by their transliteration, and Devanagari text like <span lang="hi">राम</span> works too.</p>' +
+      '</div>';
+  }
+
+  function syncSearchURL() {
+    try {
+      var q = ui.search.q.trim();
+      var hash = '#/search' + (q ? '?q=' + encodeURIComponent(q) + (ui.search.scope !== 'all' ? '&scope=' + encodeURIComponent(ui.search.scope) : '') : '');
+      history.replaceState(null, '', hash);
+    } catch (e) { /* history blocked */ }
+  }
+
+  function renderSearchPage(route) {
+    ui.composer = null;
+    var q = route.q || '';
+    var scope = route.scope || 'all';
+    if (scope !== 'all' && !textById[scope]) scope = 'all';
+    ui.search.q = q;
+    ui.search.scope = scope;
+    ui.search.seq++;
+    ui.search.byText = {};
+    ui.search.meta = {};
+    ui.search.total = 0;
+    ui.search.shown = 60;
+    ui.search.loading = false;
+    ui.search.failed = 0;
+    ui.search.tokens = [];
+    ui.search.tokenSet = {};
+    view.innerHTML = '<div class="ref-view search-view">' +
+      '<header class="ref-head">' +
+      '<p class="crumb">Scripture search</p>' +
+      '<h1 class="ref-title">Search every scripture</h1>' +
+      '<p class="ref-sub">Look through the translations and transliterations of all ' + texts.length + ' texts. Open any result to read the passage in place.</p>' +
+      '</header>' +
+      '<div class="ref-controls">' +
+      '<div class="search-wrap"><span class="search-icon" aria-hidden="true">' + SEARCH_ICON + '</span>' +
+      '<input type="search" id="textSearch" class="ref-search" placeholder="Search all scriptures&hellip;" value="' + attr(q) + '" aria-label="Search all scriptures" autocomplete="off"></div>' +
+      '<div class="search-row"><label class="field search-scope-field"><span>Search in</span>' +
+      '<select id="searchScope" aria-label="Choose which scripture to search">' + searchOptionList() + '</select></label>' +
+      '<p class="search-status" id="searchStatus" role="status" aria-live="polite"></p></div>' +
+      '</div>' +
+      '<div id="searchResults" class="search-results"></div>' +
+      '</div>';
+    document.title = 'Search — Shruti';
+    window.scrollTo(0, 0);
+    if (q.trim()) runSearch();
+    else document.getElementById('searchResults').innerHTML = searchHintHTML('');
+  }
+
+  async function runSearch() {
+    if (parseRoute().name !== 'search') return;
+    var resultsEl = document.getElementById('searchResults');
+    var statusEl = document.getElementById('searchStatus');
+    if (!resultsEl || !statusEl) return;
+    var seq = ++ui.search.seq;
+    var q = ui.search.q.trim();
+    var tokens = queryTokens(q);
+    var tokenSet = {};
+    tokens.forEach(function (t) { tokenSet[t] = 1; });
+    ui.search.tokens = tokens;
+    ui.search.tokenSet = tokenSet;
+    ui.search.byText = {};
+    ui.search.meta = {};
+    ui.search.total = 0;
+    ui.search.shown = 60;
+    ui.search.failed = 0;
+    ui.search.doneCount = 0;
+    syncSearchURL();
+    if (!tokens.length) {
+      resultsEl.innerHTML = searchHintHTML(q);
+      statusEl.textContent = '';
+      return;
+    }
+    var scopeIds = [];
+    texts.forEach(function (t, ti) {
+      if (ui.search.scope === 'all' || ui.search.scope === t.id) scopeIds.push(ti);
+    });
+    if (!scopeIds.length) texts.forEach(function (t, ti) { scopeIds.push(ti); });
+    ui.search.scopeIds = scopeIds;
+    ui.search.loading = true;
+    resultsEl.innerHTML = '';
+    var byText = ui.search.byText;
+    var total = 0;
+    statusEl.textContent = 'Searching ' + scopeIds.length + (scopeIds.length === 1 ? ' scripture…' : ' scriptures…');
+    var renderTimer = null;
+    function scheduleRender() {
+      if (renderTimer) return;
+      renderTimer = setTimeout(function () {
+        renderTimer = null;
+        if (seq !== ui.search.seq) return;
+        ui.search.total = total;
+        renderSearchResults(seq);
+      }, 180);
+    }
+    var cursor = 0;
+    async function worker() {
+      while (cursor < scopeIds.length) {
+        if (seq !== ui.search.seq) return;
+        var ti = scopeIds[cursor++];
+        var t = texts[ti];
+        var shard = await loadSearchShard(t.id);
+        if (seq !== ui.search.seq) return;
+        ui.search.doneCount++;
+        if (!shard) {
+          ui.search.failed++;
+        } else {
+          ui.search.meta[ti] = shard;
+          var lists = [];
+          for (var k = 0; k < tokens.length; k++) {
+            var enc = shard.terms && shard.terms[tokens[k]];
+            if (!enc) { lists = null; break; }
+            lists.push(decodePostings(enc));
+          }
+          if (lists && lists.length) {
+            var docs = lists.length === 1 ? lists[0] : intersectLists(lists);
+            if (docs.length) { byText[ti] = docs; total += docs.length; }
+          }
+        }
+        ui.search.total = total;
+        statusEl.textContent = 'Searching ' + ui.search.doneCount + ' of ' + scopeIds.length + ' scriptures…';
+        scheduleRender();
+      }
+    }
+    var workers = [];
+    var n = Math.min(6, scopeIds.length);
+    for (var w = 0; w < n; w++) workers.push(worker());
+    await Promise.all(workers);
+    if (seq !== ui.search.seq) return;
+    if (renderTimer) { clearTimeout(renderTimer); renderTimer = null; }
+    ui.search.loading = false;
+    ui.search.total = total;
+    renderSearchResults(seq);
+    updateSearchStatus(seq);
+  }
+
+  function updateSearchStatus(seq) {
+    if (seq !== ui.search.seq) return;
+    var statusEl = document.getElementById('searchStatus');
+    if (!statusEl) return;
+    var q = ui.search.q.trim();
+    var total = ui.search.total;
+    var scoped = ui.search.scope !== 'all' ? getText(ui.search.scope) : null;
+    var msg;
+    if (!total) {
+      msg = 'No passages match \u201c' + q + '\u201d' + (scoped ? ' in ' + scoped.title : '') + '. Try fewer words or check the spelling.';
+    } else {
+      msg = total + (total === 1 ? ' passage' : ' passages') + (scoped ? ' in ' + scoped.title : ' across all scriptures');
+    }
+    if (ui.search.failed) {
+      msg += ' ' + ui.search.failed + ' of ' + ui.search.scopeIds.length + ' scriptures could not load. Connect once and search again to save search data for offline use.';
+    }
+    statusEl.textContent = msg;
+  }
+
+  function snippetHasToken(tokenSet, word) {
+    return Object.prototype.hasOwnProperty.call(tokenSet, fold(word));
+  }
+
+  function snippetHTML(original, tokenSet) {
+    original = String(original || '').replace(/\s+/g, ' ').trim();
+    if (!original) return null;
+    var re = new RegExp(SNIPPET_WORD_RE.source, 'g');
+    var m, first = -1, last = -1;
+    while ((m = re.exec(original))) {
+      if (snippetHasToken(tokenSet, m[0])) { if (first < 0) first = m.index; last = m.index + m[0].length; }
+    }
+    if (first < 0) return null;
+    var start = 0, end = original.length;
+    if (end - start > 300) {
+      start = Math.max(0, first - 90);
+      end = Math.min(original.length, last + 170);
+      if (start > 0) { var sp = original.indexOf(' ', start); if (sp !== -1 && sp < first) start = sp + 1; }
+      if (end < original.length) { var sp2 = original.lastIndexOf(' ', end); if (sp2 > last) end = sp2; }
+    }
+    var slice = original.slice(start, end);
+    var out = start > 0 ? '&hellip;' : '';
+    var pos = 0, mm;
+    re.lastIndex = 0;
+    while ((mm = re.exec(slice))) {
+      out += esc(slice.slice(pos, mm.index));
+      if (snippetHasToken(tokenSet, mm[0])) out += '<mark>' + esc(mm[0]) + '</mark>';
+      else out += esc(mm[0]);
+      pos = mm.index + mm[0].length;
+    }
+    out += esc(slice.slice(pos));
+    if (end < original.length) out += '&hellip;';
+    return out;
+  }
+
+  function fillResultSnippet(card, seq) {
+    if (seq !== ui.search.seq) return;
+    var textId = card.getAttribute('data-text');
+    var sectionId = card.getAttribute('data-sec');
+    var pid = card.getAttribute('data-pid');
+    var t = getText(textId);
+    if (!t) return;
+    var section = t.sections.find(function (s) { return s.id === sectionId; });
+    if (!section) return;
+    function apply() {
+      if (seq !== ui.search.seq || !card.isConnected) return;
+      var p = (section.passages || []).find(function (x) { return x.id === pid; });
+      if (!p) return;
+      var tokenSet = ui.search.tokenSet;
+      var html = snippetHTML(p.text, tokenSet);
+      if (html === null) html = snippetHTML(p.transliteration, tokenSet);
+      if (html === null) html = esc(teaser(p.text || '', 170));
+      var snip = card.querySelector('.result-snippet');
+      if (snip) snip.innerHTML = html;
+    }
+    if (Array.isArray(section.passages)) apply();
+    else ensureSection(t, section).then(apply);
+  }
+
+  function renderSearchResults(seq) {
+    if (seq !== ui.search.seq) return;
+    var el = document.getElementById('searchResults');
+    if (!el) return;
+    var total = ui.search.total;
+    var limit = Math.min(ui.search.shown, 300);
+    if (!total) { el.innerHTML = ''; return; }
+    var html = '';
+    var count = 0;
+    var scopeIds = ui.search.scopeIds;
+    for (var s = 0; s < scopeIds.length && count < limit; s++) {
+      var ti = scopeIds[s];
+      var docs = ui.search.byText[ti];
+      var meta = ui.search.meta[ti];
+      if (!docs || !docs.length || !meta) continue;
+      var t = texts[ti];
+      for (var j = 0; j < docs.length && count < limit; j++) {
+        var row = meta.docs[docs[j]];
+        if (!row) continue;
+        var secId = meta.sections[row[0]];
+        var section = t.sections.find(function (x) { return x.id === secId; });
+        var ref = searchKindWord(row[3]) + (row[2] ? ' ' + row[2] : '');
+        html += '<a class="result-card" href="' + linkRead(t.id, secId, row[1]) + '" data-text="' + attr(t.id) + '" data-sec="' + attr(secId) + '" data-pid="' + attr(row[1]) + '">' +
+          '<span class="result-src">' + esc(t.title) + (section ? ' &middot; ' + esc(section.title) : '') + '</span>' +
+          '<span class="result-top"><span class="result-ref">' + esc(ref) + '</span><span class="result-open">Open &rarr;</span></span>' +
+          '<p class="result-snippet">&hellip;</p>' +
+          '</a>';
+        count++;
+      }
+    }
+    if (total > limit) {
+      if (limit < 300) html += '<div class="search-more"><button type="button" class="btn btn-ghost" data-action="search-more">Show more results</button><span class="search-more-note">Showing ' + limit + ' of ' + total + '</span></div>';
+      else html += '<p class="search-more-note">Showing the first 300 of ' + total + '. Refine your search to see fewer results.</p>';
+    }
+    el.innerHTML = html;
+    Array.prototype.forEach.call(el.querySelectorAll('.result-card'), function (card) { fillResultSnippet(card, seq); });
+  }
+
   /* ---------- routes ---------- */
 
   function parseRoute() {
@@ -259,6 +599,9 @@
     }
     if (seg[0] === 'lexicon') {
       return { name: 'lexicon', id: seg[1] || null };
+    }
+    if (seg[0] === 'search') {
+      return { name: 'search', q: params.get('q') || '', scope: params.get('scope') || 'all' };
     }
     return { name: 'library' };
   }
@@ -1361,6 +1704,9 @@
     } else if (route.name === 'notes') {
       ui.composer = null;
       renderNotes(route, seq);
+    } else if (route.name === 'search') {
+      ui.composer = null;
+      renderSearchPage(route);
     } else if (route.name === 'encyclopedia') {
       ui.composer = null;
       if (route.eohId != null) renderEohEntry(route.eohId, seq);
@@ -1429,6 +1775,11 @@
         b.setAttribute('aria-pressed', b.dataset.color === ui.notesFilter.color ? 'true' : 'false');
       });
       updateNotesResults();
+    } else if (action === 'search-more') {
+      ui.search.shown += 60;
+      renderSearchResults(ui.search.seq);
+      var moreBtn = view.querySelector('[data-action="search-more"]');
+      if (moreBtn && moreBtn.focus) moreBtn.focus();
     } else if (action === 'enc-cat') {
       ui.encFilter.cat = el.dataset.cat;
       var catRow = document.getElementById('encCats');
@@ -1534,6 +1885,10 @@
     } else if (e.target.id === 'eohSearch') {
       ui.eohFilter.q = e.target.value;
       updateEohResults();
+    } else if (e.target.id === 'textSearch') {
+      ui.search.q = e.target.value;
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(runSearch, 260);
     }
   }
 
@@ -1547,6 +1902,10 @@
       var cf = document.getElementById('colorFilter');
       if (cf) cf.hidden = ui.notesFilter.kind === 'notes';
       updateNotesResults();
+    } else if (e.target.id === 'searchScope') {
+      ui.search.scope = e.target.value;
+      clearTimeout(searchTimer);
+      runSearch();
     }
   }
 
