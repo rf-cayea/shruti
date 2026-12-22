@@ -183,9 +183,37 @@
     });
   }
 
+  // Load a bundled library text (Valmiki Ramayana, Mahabharata), then add all its sections to the index.
+  function ensureBundle(text) {
+    if (text._bundleLoad) return text._bundleLoad;
+    text._bundleLoad = fetch(text.bundle).then(function (r) {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.json();
+    }).then(function (data) {
+      var byId = {};
+      (data.sections || []).forEach(function (s) { byId[s.id] = s; });
+      text.sections.forEach(function (s, si) {
+        var loaded = byId[s.id];
+        if (!loaded) return;
+        s.passages = loaded.passages || [];
+        indexSection(text, s, si);
+      });
+      return true;
+    }).catch(function () {
+      delete text._bundleLoad;
+      return false;
+    });
+    return text._bundleLoad;
+  }
+
   // Load one section of a catalog text on demand and add it to the index.
   function ensureSection(text, section) {
     if (Array.isArray(section.passages)) return Promise.resolve(true);
+    if (text && text.bundle) {
+      return ensureBundle(text).then(function (ok) {
+        return ok && Array.isArray(section.passages);
+      });
+    }
     var url = 'data/texts/' + (section.file || (text.id + '/' + section.id + '.json'));
     if (!sectionLoads[url]) {
       sectionLoads[url] = fetch(url).then(function (r) {
@@ -228,9 +256,11 @@
     return !!window.caches && !!navigator.serviceWorker && window.isSecureContext !== false;
   }
 
-  // Relative file URL of a section. Library texts (Gita, Upanishads) live in data/library.json, so they return null.
+  // Relative file URL of a section. Library texts (Gita, Upanishads, Ramayana, Mahabharata)
+  // are always offline, so they have no per-section save control and return null.
   function sectionFileRel(text, section) {
     if (!section) return null;
+    if (text && text.bundle) return null;
     if (section.file) return 'data/texts/' + section.file;
     if (text && text.fromCatalog) return 'data/texts/' + text.id + '/' + section.id + '.json';
     return null;
@@ -1009,7 +1039,7 @@
           (currentSaved ? '&#10003; Saved offline' : 'Save offline') + '</button>' +
           '<span class="offline-msg" role="status" aria-live="polite"></span></div>';
       } else {
-        tools += '<div class="offline-ctl"><span class="offline-chip" title="This text is part of the offline app cache.">&#10003; Available offline</span></div>';
+        tools += '<div class="offline-ctl"><span class="offline-chip" title="This text is part of the offline library.">&#10003; Available offline</span></div>';
       }
     }
     if (tools) html += '<div class="section-tools">' + tools + '</div>';

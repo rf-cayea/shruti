@@ -6,7 +6,8 @@ Writes one compact shard per text to data/search/<textId>.json. Each shard holds
   docs:     [sectionIndex, passageId, label, kind] for every searchable passage
   terms:    folded word -> base64 delta-varint list of doc indexes
 
-Text comes from library.json (Gita, Upanishads) and data/texts (catalog texts).
+Text comes from library.json (Gita, Upanishads), data/library/ bundles (Valmiki
+Ramayana, Mahabharata), and data/texts/ (the other catalog texts).
 Only non-heading passages with an id are indexed, using the translation text
 plus the transliteration. Folding and stop words must match app.js.
 
@@ -105,10 +106,15 @@ def main():
 
     texts = []
     for t in catalog["texts"]:
-        sections = []
-        for s in t["sections"]:
-            data = json.loads((ROOT / "data" / "texts" / s["file"]).read_text(encoding="utf-8"))
-            sections.append((s["id"], data.get("passages", [])))
+        if t.get("bundle"):
+            bundle = json.loads((ROOT / t["bundle"]).read_text(encoding="utf-8"))
+            by_id = {s["id"]: s.get("passages", []) for s in bundle.get("sections", [])}
+            sections = [(s["id"], by_id.get(s["id"], [])) for s in t["sections"]]
+        else:
+            sections = []
+            for s in t["sections"]:
+                data = json.loads((ROOT / "data" / "texts" / s["file"]).read_text(encoding="utf-8"))
+                sections.append((s["id"], data.get("passages", [])))
         texts.append((t["id"], sections))
     for t in library["texts"]:
         sections = [(s["id"], s.get("passages", [])) for s in t["sections"]]
