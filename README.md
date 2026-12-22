@@ -98,6 +98,16 @@ git push
 
 Builds before v4 had no update prompt. `sw.js` still checks for the old `shruti-v3` cache and takes over once so those users are not stuck on old files.
 
+## CI version check
+
+`.github/workflows/version-check.yml` runs on pushes to `main`, pull requests, and manual runs. It runs:
+
+```sh
+python3 scripts/stamp_sw.py --check
+```
+
+The check fails when `sw.js` does not match the tracked app files and data. To fix it, run `python3 scripts/stamp_sw.py` and commit the updated `sw.js` with your change.
+
 ## Deploy to GitHub Pages
 
 Pages is already set up for this repository:
