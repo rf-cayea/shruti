@@ -18,6 +18,7 @@ Shruti is a progressive web app (PWA) for reading and studying Hindu scriptures.
 - **Sanskrit lexicon** with 98 terms, meanings, and links to Gita verses.
 - **Study tools**: highlights in four colours, notes, bookmarks, verse and passage selection, share, search and filters on notes and bookmarks, and saved reading position.
 - **Offline use**: app shell, encyclopedia, and visited search data are cached by a service worker. The offline library (Bhagavad Gita, twelve Upanishads, Valmiki Ramayana, and Mahabharata) is always available offline. For Srimad Bhagavatam, Ramcharitmanas, and the Vedas, use **Save offline** in the reader to keep a section on the device.
+- **Mobile layout**: the layout fits phone screens, touch controls are larger on small screens, long Sanskrit words wrap, and inputs use 16px text so mobile browsers do not zoom on focus.
 - **Update prompt**: when a new service worker is ready, a small bar shows a Reload button.
 
 ## Bookmarks, selection, and sharing

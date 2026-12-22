@@ -620,6 +620,7 @@ button { cursor: pointer; }
   letter-spacing: 0.09em;
   line-height: 1.5;
   color: var(--saffron-deep);
+  overflow-wrap: anywhere;
 }
 
 .passage {
@@ -652,7 +653,7 @@ button { cursor: pointer; }
   line-height: 1.78;
   color: var(--ink);
   white-space: pre-line;
-  overflow-wrap: break-word;
+  overflow-wrap: anywhere;
 }
 
 mark.hl {
@@ -683,6 +684,7 @@ mark.hl:hover { filter: brightness(0.95); }
   font-size: 1.22rem;
   line-height: 1.95;
   color: var(--maroon);
+  overflow-wrap: anywhere;
 }
 
 .passage-translit {
@@ -694,6 +696,7 @@ mark.hl:hover { filter: brightness(0.95); }
   line-height: 1.65;
   color: var(--ink-soft);
   white-space: pre-line;
+  overflow-wrap: anywhere;
 }
 
 .passage-alt {
@@ -704,6 +707,7 @@ mark.hl:hover { filter: brightness(0.95); }
   font-size: 1rem;
   line-height: 1.7;
   color: var(--ink-soft);
+  overflow-wrap: anywhere;
 }
 
 .alt-tag {
@@ -1103,7 +1107,8 @@ mark.hl:hover { filter: brightness(0.95); }
   display: inline-flex;
 }
 
-#noteSearch {
+#noteSearch,
+#bookmarkSearch {
   width: 100%;
   padding: 13px 16px 13px 44px;
   border: 1px solid var(--line-strong);
@@ -1112,7 +1117,8 @@ mark.hl:hover { filter: brightness(0.95); }
   font-size: 0.98rem;
 }
 
-#noteSearch:focus { outline: 2px solid var(--saffron); outline-offset: 1px; }
+#noteSearch:focus,
+#bookmarkSearch:focus { outline: 2px solid var(--saffron); outline-offset: 1px; }
 
 .filter-row { display: flex; flex-wrap: wrap; gap: 14px; }
 
@@ -1225,7 +1231,7 @@ mark.hl:hover { filter: brightness(0.95); }
   font-size: 1.05rem;
   line-height: 1.65;
   color: var(--ink);
-  overflow-wrap: break-word;
+  overflow-wrap: anywhere;
 }
 
 .entry .note-quote { margin: 4px 0 6px; }
@@ -1699,10 +1705,14 @@ mark.hl:hover { filter: brightness(0.95); }
 }
 
 @media (max-width: 560px) {
-  .brand-text { display: none; }
-  .topbar { gap: 8px; padding: 9px 12px; flex-wrap: wrap; row-gap: 6px; }
-  .topnav { width: 100%; gap: 1px; flex-wrap: wrap; }
-  .topnav a { padding: 5px 5px; font-size: 0.71rem; white-space: nowrap; }
+  .brand { display: none; }
+  .topbar {
+    padding: max(6px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) 6px max(10px, env(safe-area-inset-left));
+    justify-content: center;
+    flex-wrap: wrap;
+  }
+  .topnav { width: 100%; gap: 1px; flex-wrap: wrap; justify-content: center; row-gap: 2px; }
+  .topnav a { padding: 9px 5px; font-size: 0.71rem; white-space: nowrap; }
   .topnav .badge { min-width: 16px; padding: 1px 4px; font-size: 0.66rem; }
 }
 
@@ -2005,3 +2015,44 @@ mark.hl:hover { filter: brightness(0.95); }
 }
 
 .update-toast .btn { flex: none; padding: 5px 15px; }
+
+/* ---------- Mobile-friendly touch and layout ---------- */
+
+@media (max-width: 640px) {
+  .aids-grid { grid-template-columns: 1fr; }
+  .result-card { padding: 14px 15px 12px; }
+  .search-results { gap: 10px; }
+  .entry { padding: 12px 13px 10px; }
+  .entry-foot { flex-wrap: wrap; gap: 6px 10px; }
+  .notes-controls { gap: 10px; }
+  .toast { top: 56px; }
+  #noteSearch, #bookmarkSearch, .ref-search, .composer-input, .field select, .search-wrap input { font-size: 16px; }
+  .result-ref { min-width: 0; overflow-wrap: anywhere; }
+  .lex-top { flex-wrap: wrap; }
+  .card-desc, .shelf-blurb, .note-text { overflow-wrap: anywhere; }
+}
+
+@media (max-width: 640px), (pointer: coarse) {
+  .topnav a { min-height: 36px; }
+  .contents-btn { min-height: 40px; padding: 9px 16px; }
+  .pref-btn, .offline-btn, .offline-chip { min-height: 38px; padding: 8px 14px; font-size: 0.82rem; }
+  .action-btn { min-height: 36px; padding: 7px 13px; font-size: 0.82rem; }
+  .dot { width: 26px; height: 26px; }
+  .swatches { gap: 8px; }
+  .sel-toolbar { gap: 9px; padding: 9px 12px; }
+  .sel-toolbar .dot { width: 28px; height: 28px; }
+  .sel-note, .sel-share { min-height: 36px; padding: 7px 14px; }
+  .chip { min-height: 36px; padding: 7px 13px; }
+  .alpha-btn { min-width: 40px; min-height: 38px; padding: 7px 9px; }
+  .src-tab { min-height: 38px; display: inline-flex; align-items: center; justify-content: center; }
+  .btn { min-height: 40px; padding: 9px 18px; }
+  .linkbtn { display: inline-flex; align-items: center; min-height: 36px; padding: 6px 0; }
+  .rm-btn { min-height: 34px; padding: 7px 9px; }
+  .iconbtn { min-width: 34px; min-height: 34px; display: inline-flex; align-items: center; justify-content: center; }
+  .select-action { min-height: 38px; padding: 8px 14px; }
+  .section-list a { min-height: 42px; padding: 10px 12px; align-items: center; }
+  .side-back, .side-notes { display: inline-block; padding: 8px 0; }
+  .field select { min-height: 44px; }
+  .term-chip { min-height: 38px; align-items: center; padding: 8px 14px; }
+  .occ-chip { min-height: 36px; display: inline-flex; align-items: center; }
+}
