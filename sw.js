@@ -70,7 +70,8 @@ self.addEventListener('fetch', (event) => {
       }
       if (cached) return cached;
       try {
-        const res = await fetch(req);
+        // Unsaved section files skip the browser HTTP cache, so only saved copies work offline.
+        const res = await fetch(section ? new Request(req, { cache: 'no-store' }) : req);
         // Section files are stored only by the reader's Save offline button, in OFFLINE_CACHE.
         if (res && res.ok && !section) cache.put(req, res.clone());
         return res;
