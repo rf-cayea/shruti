@@ -170,6 +170,8 @@ button { cursor: pointer; }
 }
 
 .site-footer p { margin: 0; }
+.site-footer p + p { margin-top: 6px; }
+.site-footer a { color: var(--saffron-deep); font-weight: 600; }
 
 /* ---------- Library ---------- */
 
