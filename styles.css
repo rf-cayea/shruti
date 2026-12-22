@@ -465,6 +465,15 @@ button { cursor: pointer; }
 
 .section-list a.current .sec-num { color: var(--saffron-deep); }
 
+.section-list .sec-title { flex: 1; min-width: 0; }
+
+.sec-off {
+  flex: none;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #4e7d3a;
+}
+
 .side-notes {
   display: inline-block;
   margin-top: 16px;
@@ -551,6 +560,53 @@ button { cursor: pointer; }
   border-color: var(--saffron-deep);
   color: #fff7ea;
 }
+
+.section-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin: 14px 0 4px;
+}
+
+.section-tools .prefs { margin: 0; }
+
+.offline-ctl {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.offline-btn,
+.offline-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 13px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: transparent;
+  font-size: 0.79rem;
+  font-weight: 600;
+  color: var(--ink-soft);
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+}
+
+.offline-btn:hover { border-color: var(--saffron); color: var(--saffron-deep); }
+
+.offline-btn.is-on,
+.offline-chip {
+  background: #e6f0df;
+  border-color: #9dbb8a;
+  color: #335c26;
+}
+
+.offline-btn.is-on:hover { border-color: #6f935c; color: #27461d; }
+.offline-btn:disabled { opacity: 0.6; cursor: default; }
+
+.offline-msg { font-size: 0.78rem; color: var(--ink-soft); }
+.offline-msg.is-error { color: #a3321f; }
 
 .passages { padding-top: 2px; }
 

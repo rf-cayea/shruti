@@ -1,5 +1,6 @@
 /* Shruti service worker: keeps the app shell and scripture data available offline. */
-const VERSION = 'shruti-91221ca0dcdc';
+const VERSION = 'shruti-ac30ffc5a62f';
+const OFFLINE_CACHE = 'shruti-offline';
 const PRECACHE = [
   './',
   './index.html',
@@ -43,10 +44,14 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches
       .keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== VERSION).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k !== VERSION && k !== OFFLINE_CACHE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
+
+function isSectionFile(url) {
+  return url.pathname.indexOf('/data/texts/') !== -1;
+}
 
 self.addEventListener('fetch', (event) => {
   const req = event.request;
@@ -57,11 +62,17 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(
     (async () => {
       const cache = await caches.open(VERSION);
-      const cached = await cache.match(req, { ignoreSearch: true });
+      const section = isSectionFile(url);
+      let cached = await cache.match(req, { ignoreSearch: true });
+      if (!cached && section) {
+        const saved = await caches.open(OFFLINE_CACHE);
+        cached = await saved.match(req, { ignoreSearch: true });
+      }
       if (cached) return cached;
       try {
         const res = await fetch(req);
-        if (res && res.ok) cache.put(req, res.clone());
+        // Section files are stored only by the reader's Save offline button, in OFFLINE_CACHE.
+        if (res && res.ok && !section) cache.put(req, res.clone());
         return res;
       } catch (err) {
         if (req.mode === 'navigate') {

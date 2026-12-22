@@ -17,7 +17,7 @@ Shruti is a progressive web app (PWA) for reading and studying Hindu scriptures.
 - **Encyclopedia** with 101 Wikipedia topic articles, and the Encyclopedia of Hinduism (A–Z, loaded on demand).
 - **Sanskrit lexicon** with 98 terms, meanings, and links to Gita verses.
 - **Study tools**: highlights in four colours, notes, search and filters on notes, and saved reading position.
-- **Offline use**: app shell, texts, encyclopedia, and visited search data are cached by a service worker.
+- **Offline use**: app shell, encyclopedia, and visited search data are cached by a service worker. The Gita and Upanishads are always offline. For other scriptures, use **Save offline** in the reader to keep a section on the device.
 - **Update prompt**: when a new service worker is ready, a small bar shows a Reload button.
 
 ## Run locally
@@ -107,6 +107,16 @@ python3 scripts/stamp_sw.py --check
 ```
 
 The check fails when `sw.js` does not match the tracked app files and data. To fix it, run `python3 scripts/stamp_sw.py` and commit the updated `sw.js` with your change.
+
+## Offline sections
+
+The Bhagavad Gita and the Upanishads are part of the app cache, so they always work offline. Other scriptures load one section at a time.
+
+- In the reader, click **Save offline** to store the current section on the device. The button changes to **✓ Saved offline**.
+- Click **✓ Saved offline** to remove the copy from the device.
+- Saved sections are stored in a separate cache (`shruti-offline`). The service worker keeps that cache across app updates, so saved sections stay offline until you remove them.
+- The contents list shows a ✓ next to each saved section.
+- Sections you read online without saving are not kept for offline use.
 
 ## Deploy to GitHub Pages
 

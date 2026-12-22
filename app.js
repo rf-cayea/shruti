@@ -171,6 +171,7 @@
     var libTexts = (library && library.texts) || [];
     var catTexts = (catalog && catalog.texts) || [];
     libTexts.forEach(function (t) { if (!t.shelf) t.shelf = 'gita-upanishads'; });
+    catTexts.forEach(function (t) { t.fromCatalog = true; });
     texts = libTexts.concat(catTexts);
     textById = {};
     passageIndex = new Map();
@@ -217,6 +218,104 @@
       if (sec && !Array.isArray(sec.passages)) jobs.push(ensureSection(t, sec));
     });
     return Promise.all(jobs);
+  }
+
+  /* ---------- offline sections ---------- */
+
+  var OFFLINE_CACHE = 'shruti-offline';
+
+  function offlineSupported() {
+    return !!window.caches && !!navigator.serviceWorker && window.isSecureContext !== false;
+  }
+
+  // Relative file URL of a section. Library texts (Gita, Upanishads) live in data/library.json, so they return null.
+  function sectionFileRel(text, section) {
+    if (!section) return null;
+    if (section.file) return 'data/texts/' + section.file;
+    if (text && text.fromCatalog) return 'data/texts/' + text.id + '/' + section.id + '.json';
+    return null;
+  }
+
+  function sectionPath(rel) {
+    return new URL(rel, location.href).pathname;
+  }
+
+  function savedSectionPaths() {
+    if (!offlineSupported()) return Promise.resolve({});
+    return caches.has(OFFLINE_CACHE).then(function (has) {
+      if (!has) return {};
+      return caches.open(OFFLINE_CACHE).then(function (cache) { return cache.keys(); }).then(function (reqs) {
+        var out = {};
+        reqs.forEach(function (r) { try { out[new URL(r.url).pathname] = 1; } catch (e) { /* skip */ } });
+        return out;
+      });
+    }).catch(function () { return {}; });
+  }
+
+  function setOfflineButton(btn, saved) {
+    btn.classList.toggle('is-on', saved);
+    btn.setAttribute('aria-pressed', saved ? 'true' : 'false');
+    btn.innerHTML = saved ? '&#10003; Saved offline' : 'Save offline';
+    btn.title = saved ? 'Remove the offline copy of this section' : 'Save this section to read without a connection';
+    btn.setAttribute('aria-label', saved ? 'Saved offline. Remove the offline copy of this section.' : 'Save this section for offline reading.');
+  }
+
+  function showOfflineMsg(msg, text, isError) {
+    if (!msg) return;
+    msg.textContent = text;
+    msg.classList.toggle('is-error', !!isError);
+    clearTimeout(msg._t);
+    msg._t = setTimeout(function () {
+      msg.textContent = '';
+      msg.classList.remove('is-error');
+    }, isError ? 6000 : 3500);
+  }
+
+  function updateSidebarOffline(sectionId, saved) {
+    Array.prototype.forEach.call(view.querySelectorAll('.section-list a[data-section]'), function (a) {
+      if (a.dataset.section !== sectionId) return;
+      var mark = a.querySelector('.sec-off');
+      if (mark) mark.hidden = !saved;
+    });
+  }
+
+  async function toggleOfflineSection(btn) {
+    if (!btn || btn.dataset.busy === '1') return;
+    var text = getText(btn.dataset.text);
+    var section = text && text.sections.find(function (s) { return s.id === btn.dataset.section; });
+    var rel = text && section && sectionFileRel(text, section);
+    if (!rel || !offlineSupported()) return;
+    var saved = btn.getAttribute('aria-pressed') === 'true';
+    var msg = btn.parentNode ? btn.parentNode.querySelector('.offline-msg') : null;
+    var abs = new URL(rel, location.href).href;
+    btn.dataset.busy = '1';
+    btn.disabled = true;
+    if (msg) { msg.textContent = ''; msg.classList.remove('is-error'); clearTimeout(msg._t); }
+    try {
+      if (saved) {
+        var cache = await caches.open(OFFLINE_CACHE);
+        await cache.delete(abs);
+        var left = await cache.match(abs, { ignoreSearch: true });
+        if (left) throw new Error('Could not remove the offline copy');
+        setOfflineButton(btn, false);
+        updateSidebarOffline(section.id, false);
+        showOfflineMsg(msg, 'Offline copy removed.');
+      } else {
+        var res = await fetch(rel);
+        if (!res || !res.ok) throw new Error('HTTP ' + (res && res.status));
+        var cache2 = await caches.open(OFFLINE_CACHE);
+        await cache2.put(abs, res);
+        var kept = await cache2.match(abs, { ignoreSearch: true });
+        if (!kept) throw new Error('Could not store the offline copy');
+        setOfflineButton(btn, true);
+        updateSidebarOffline(section.id, true);
+        showOfflineMsg(msg, 'Saved for offline reading.');
+      }
+    } catch (e) {
+      showOfflineMsg(msg, saved ? 'Could not remove the offline copy.' : 'Could not save. Check your connection.', true);
+    }
+    delete btn.dataset.busy;
+    btn.disabled = false;
   }
 
   function buildRefIndex() {
@@ -855,6 +954,10 @@
       }
     }
     var si = text.sections.indexOf(section);
+    var savedPaths = await savedSectionPaths();
+    if (seq !== renderSeq) return;
+    var currentRel = sectionFileRel(text, section);
+    var currentSaved = currentRel ? !!savedPaths[sectionPath(currentRel)] : false;
 
     marks.lastRead = { textId: text.id, sectionId: section.id, at: route.at || null };
     saveMarks();
@@ -867,8 +970,12 @@
       (text.nativeTitle ? '<p class="side-native" lang="sa">' + esc(text.nativeTitle) + '</p>' : '') +
       '<p class="side-label">Contents</p><nav class="section-list">';
     text.sections.forEach(function (s, idx) {
-      html += '<a href="' + linkRead(text.id, s.id) + '"' + (s.id === section.id ? ' class="current" aria-current="true"' : '') + '>' +
-        '<span class="sec-num">' + String(idx + 1).padStart(2, '0') + '</span><span>' + esc(s.title) + '</span></a>';
+      var srel = sectionFileRel(text, s);
+      var sSaved = srel && !!savedPaths[sectionPath(srel)];
+      html += '<a href="' + linkRead(text.id, s.id) + '"' + (s.id === section.id ? ' class="current" aria-current="true"' : '') + ' data-section="' + attr(s.id) + '">' +
+        '<span class="sec-num">' + String(idx + 1).padStart(2, '0') + '</span><span class="sec-title">' + esc(s.title) + '</span>' +
+        (srel && offlineSupported() ? '<span class="sec-off" title="Saved offline" aria-label="Saved offline"' + (sSaved ? '' : ' hidden') + '>&#10003;</span>' : '') +
+        '</a>';
     });
     html += '</nav><a class="side-notes" href="#/notes?text=' + encodeURIComponent(text.id) + '">Notes &amp; highlights on this text</a></aside>';
 
@@ -885,13 +992,27 @@
     if (text.hasSanskrit) prefs.push({ id: 'sanskrit', label: 'Sanskrit' });
     if (text.hasSanskrit || text.hasTranslit) prefs.push({ id: 'translit', label: 'Transliteration' });
     if (text.altLabel || text.secondTranslator) prefs.push({ id: 'alt', label: text.altLabel || 'Second translation' });
+    var tools = '';
     if (prefs.length) {
-      html += '<div class="prefs" role="group" aria-label="Reading options"><span class="prefs-label">Show</span>';
+      tools += '<div class="prefs" role="group" aria-label="Reading options"><span class="prefs-label">Show</span>';
       prefs.forEach(function (p) {
-        html += '<button class="pref-btn" data-action="toggle-pref" data-pref="' + p.id + '" aria-pressed="' + (marks.prefs[p.id] ? 'true' : 'false') + '">' + esc(p.label) + '</button>';
+        tools += '<button class="pref-btn" data-action="toggle-pref" data-pref="' + p.id + '" aria-pressed="' + (marks.prefs[p.id] ? 'true' : 'false') + '">' + esc(p.label) + '</button>';
       });
-      html += '</div>';
+      tools += '</div>';
     }
+    if (offlineSupported()) {
+      if (currentRel) {
+        tools += '<div class="offline-ctl">' +
+          '<button type="button" class="offline-btn' + (currentSaved ? ' is-on' : '') + '" data-action="toggle-offline" data-text="' + attr(text.id) + '" data-section="' + attr(section.id) + '" aria-pressed="' + (currentSaved ? 'true' : 'false') + '"' +
+          ' aria-label="' + (currentSaved ? 'Saved offline. Remove the offline copy of this section.' : 'Save this section for offline reading.') + '"' +
+          ' title="' + (currentSaved ? 'Remove the offline copy of this section' : 'Save this section to read without a connection') + '">' +
+          (currentSaved ? '&#10003; Saved offline' : 'Save offline') + '</button>' +
+          '<span class="offline-msg" role="status" aria-live="polite"></span></div>';
+      } else {
+        tools += '<div class="offline-ctl"><span class="offline-chip" title="This text is part of the offline app cache.">&#10003; Available offline</span></div>';
+      }
+    }
+    if (tools) html += '<div class="section-tools">' + tools + '</div>';
 
     html += '<div class="passages">';
     section.passages.forEach(function (p) { html += passageHTML(text, section, p); });
@@ -1755,6 +1876,8 @@
       var y = window.scrollY;
       renderRoute({ keepScroll: true });
       requestAnimationFrame(function () { window.scrollTo(0, y); });
+    } else if (action === 'toggle-offline') {
+      toggleOfflineSection(el);
     } else if (action === 'mark-passage') {
       handleMarkPassage(key, el.dataset.color);
     } else if (action === 'compose-note') {
