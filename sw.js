@@ -1,5 +1,5 @@
 /* Shruti service worker: keeps the app shell and scripture data available offline. */
-const VERSION = 'shruti-v1';
+const VERSION = 'shruti-v2';
 const PRECACHE = [
   './',
   './index.html',
@@ -7,6 +7,8 @@ const PRECACHE = [
   './app.js',
   './manifest.webmanifest',
   './data/library.json',
+  './data/encyclopedia.json',
+  './data/lexicon.json',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/icon-maskable-512.png',

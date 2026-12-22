@@ -1,7 +1,7 @@
 {
   "name": "Shruti — Scripture Reading & Study",
   "short_name": "Shruti",
-  "description": "Read Hindu scriptures, highlight passages, and keep searchable study notes. Works offline.",
+  "description": "Read Hindu scriptures with an encyclopedia and Sanskrit lexicon. Highlight passages and keep searchable study notes. Works offline.",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",

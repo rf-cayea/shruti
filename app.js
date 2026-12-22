@@ -11,17 +11,28 @@
   ];
 
   var library = null;
+  var encyclopedia = null;
+  var lexicon = null;
   var texts = [];
   var textById = {};
   var passageIndex = new Map();
+  var encById = {};
+  var lexById = {};
+  var lexByEnc = {};
+  var encCats = [];
+  var lexCats = [];
   var marks = null;
+
+  var SEARCH_ICON = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>';
 
   var ui = {
     sidebarOpen: false,
     composer: null, // { key, quote }
     pendingSel: null, // { key, start, end, text }
     popover: null, // { key, start, end, text }
-    notesFilter: { q: '', textId: '', kind: 'all', color: 'all' }
+    notesFilter: { q: '', textId: '', kind: 'all', color: 'all' },
+    encFilter: { q: '', cat: 'all' },
+    lexFilter: { q: '', cat: 'all' }
   };
 
   var view = document.getElementById('view');
@@ -53,6 +64,25 @@
   }
 
   function getText(id) { return textById[id] || null; }
+
+  function fold(s) {
+    var out = String(s == null ? '' : s).toLowerCase();
+    try { out = out.normalize('NFD').replace(/[\u0300-\u036f]/g, ''); } catch (e) { /* old browser */ }
+    return out
+      .replace(/sh/g, 's').replace(/ch/g, 'c').replace(/kh/g, 'k').replace(/gh/g, 'g')
+      .replace(/th/g, 't').replace(/dh/g, 'd').replace(/bh/g, 'b').replace(/ph/g, 'p')
+      .replace(/aa/g, 'a').replace(/ee/g, 'i').replace(/oo/g, 'u');
+  }
+
+  function teaser(text, n) {
+    var t = String(text || '').replace(/\s+/g, ' ').trim();
+    if (t.length <= n) return t;
+    var cut = t.slice(0, n);
+    var dot = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('; '));
+    if (dot > n * 0.5) return cut.slice(0, dot + 1);
+    var sp = cut.lastIndexOf(' ');
+    return cut.slice(0, sp > 0 ? sp : n).replace(/[,;:.]$/, '') + '\u2026';
+  }
 
   /* ---------- storage ---------- */
 
@@ -128,6 +158,27 @@
     });
   }
 
+  function buildRefIndex() {
+    encById = {};
+    lexById = {};
+    lexByEnc = {};
+    encCats = [];
+    lexCats = [];
+    var arts = (encyclopedia && encyclopedia.articles) || [];
+    var terms = (lexicon && lexicon.terms) || [];
+    arts.forEach(function (a) {
+      encById[a.id] = a;
+      a._hay = fold(a.title + ' ' + a.category + ' ' + a.text);
+      if (encCats.indexOf(a.category) === -1) encCats.push(a.category);
+    });
+    terms.forEach(function (t) {
+      lexById[t.id] = t;
+      t._hay = fold(t.term + ' ' + t.deva + ' ' + t.gloss + ' ' + (t.senses || []).join(' ') + ' ' + t.cat);
+      if (lexCats.indexOf(t.cat) === -1) lexCats.push(t.cat);
+      if (t.enc) (lexByEnc[t.enc] = lexByEnc[t.enc] || []).push(t);
+    });
+  }
+
   /* ---------- routes ---------- */
 
   function parseRoute() {
@@ -144,6 +195,12 @@
     }
     if (seg[0] === 'notes') {
       return { name: 'notes', textId: params.get('text') || '' };
+    }
+    if (seg[0] === 'encyclopedia') {
+      return { name: 'encyclopedia', id: seg[1] || null };
+    }
+    if (seg[0] === 'lexicon') {
+      return { name: 'lexicon', id: seg[1] || null };
     }
     return { name: 'library' };
   }
@@ -164,7 +221,8 @@
     var r = route || parseRoute();
     var links = document.querySelectorAll('.topnav a');
     Array.prototype.forEach.call(links, function (a) {
-      var active = a.dataset.nav === 'notes' ? r.name === 'notes' : r.name !== 'notes';
+      var nav = a.dataset.nav;
+      var active = nav === 'library' ? (r.name === 'library' || r.name === 'reader') : r.name === nav;
       a.classList.toggle('active', active);
       if (active) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
     });
@@ -220,15 +278,19 @@
       });
     });
     var n = totalMarks();
+    var encCount = (encyclopedia && encyclopedia.articles) ? encyclopedia.articles.length : 0;
+    var lexCount = (lexicon && lexicon.terms) ? lexicon.terms.length : 0;
 
     var html = '<section class="hero">' +
       '<p class="hero-kicker">Hindu scriptures &middot; offline study</p>' +
       '<h1 class="hero-title">Read slowly. <em>Mark what speaks.</em></h1>' +
-      '<p class="hero-sub">The Bhagavad Gita and the twelve principal Upanishads, with highlights and study notes that stay with you on this device.</p>' +
+      '<p class="hero-sub">The Bhagavad Gita and the twelve principal Upanishads, with an encyclopedia, a Sanskrit lexicon, highlights, and study notes that stay with you on this device.</p>' +
       '<div class="hero-stats">' +
       '<span><strong>' + texts.length + '</strong> scriptures</span>' +
       '<span><strong>' + totalSections + '</strong> sections</span>' +
       '<span><strong>' + totalPassages.toLocaleString() + '</strong> passages</span>' +
+      (encCount ? '<span><strong>' + encCount + '</strong> encyclopedia articles</span>' : '') +
+      (lexCount ? '<span><strong>' + lexCount + '</strong> lexicon terms</span>' : '') +
       (n ? '<span><strong>' + n + '</strong> notes &amp; highlights saved</span>' : '') +
       '</div></section>';
 
@@ -241,6 +303,19 @@
         '<span class="continue-text"><span class="continue-label">Continue reading</span>' +
         '<span class="continue-title">' + esc(lt.title) + (lsec.title !== lt.title ? ' &middot; ' + esc(lsec.title) : '') + '</span></span>' +
         '<span class="continue-arrow" aria-hidden="true">&rarr;</span></a>';
+    }
+
+    if (encCount || lexCount) {
+      html += '<h2 class="library-label">Study aids</h2><div class="aids-grid">' +
+        (encCount ? '<a class="aid-card" href="#/encyclopedia"><span class="card-cat">Encyclopedia</span>' +
+          '<h2>Scriptures, concepts &amp; people</h2>' +
+          '<p>' + encCount + ' short articles on the texts you read, the ideas they teach, and the figures and deities in them.</p>' +
+          '<span class="aid-foot"><span>' + encCount + ' articles</span><span class="card-open">Browse &rarr;</span></span></a>' : '') +
+        (lexCount ? '<a class="aid-card" href="#/lexicon"><span class="card-cat">Lexicon</span>' +
+          '<h2>Sanskrit words &amp; meanings</h2>' +
+          '<p>' + lexCount + ' key terms with short meanings, Monier-Williams senses, and the verses where they appear.</p>' +
+          '<span class="aid-foot"><span>' + lexCount + ' terms</span><span class="card-open">Browse &rarr;</span></span></a>' : '') +
+        '</div>';
     }
 
     html += '<h2 class="library-label">The library</h2><div class="card-grid">';
@@ -813,6 +888,184 @@
     navigate(linkRead(info.textId, info.sectionId, info.passageId));
   }
 
+  /* ---------- reference: encyclopedia & lexicon ---------- */
+
+  // Sort hits: exact name, name prefix, name contains, gloss contains, body only.
+  function rankMatch(name, gloss, q) {
+    if (name === q) return 0;
+    if (name.indexOf(q) === 0) return 1;
+    if (name.indexOf(q) !== -1) return 2;
+    if (gloss && gloss.indexOf(q) !== -1) return 3;
+    return 4;
+  }
+
+  function notFoundHTML(kind, backHash, backLabel) {
+    return '<div class="error-panel"><h1>' + kind + ' not found</h1>' +
+      '<p>This entry is not in the reference. <a href="' + backHash + '">Go back to the ' + backLabel + '</a>.</p></div>';
+  }
+
+  function chipsHTML(kind, allLabel, active) {
+    var cats = kind === 'enc' ? encCats : lexCats;
+    var action = kind === 'enc' ? 'enc-cat' : 'lex-cat';
+    var html = '<button class="chip" data-action="' + action + '" data-cat="all" aria-pressed="' + (active === 'all' ? 'true' : 'false') + '">' + esc(allLabel) + '</button>';
+    cats.forEach(function (c) {
+      html += '<button class="chip" data-action="' + action + '" data-cat="' + attr(c) + '" aria-pressed="' + (active === c ? 'true' : 'false') + '">' + esc(c) + '</button>';
+    });
+    return html;
+  }
+
+  function encCardHTML(a) {
+    var n = (lexByEnc[a.id] || []).length;
+    return '<a class="enc-card" href="#/encyclopedia/' + encodeURIComponent(a.id) + '">' +
+      '<span class="card-cat">' + esc(a.category) + '</span>' +
+      '<h2>' + esc(a.title) + '</h2>' +
+      '<p class="enc-teaser">' + esc(teaser(a.text, 170)) + '</p>' +
+      '<span class="card-foot"><span class="card-count">' + (n ? n + (n === 1 ? ' lexicon term' : ' lexicon terms') : 'Encyclopedia') + '</span>' +
+      '<span class="card-open">Read &rarr;</span></span></a>';
+  }
+
+  function updateEncResults() {
+    var box = document.getElementById('encResults');
+    if (!box) return;
+    var f = ui.encFilter;
+    var q = fold(f.q.trim());
+    var list = ((encyclopedia && encyclopedia.articles) || []).filter(function (a) {
+      if (f.cat !== 'all' && a.category !== f.cat) return false;
+      if (q && a._hay.indexOf(q) === -1) return false;
+      return true;
+    });
+    if (q) list = list.slice().sort(function (a, b) { return rankMatch(fold(a.title), null, q) - rankMatch(fold(b.title), null, q); });
+    var countEl = document.getElementById('encCount');
+    if (countEl) countEl.textContent = list.length ? list.length + (list.length === 1 ? ' article' : ' articles') + ' shown' : '';
+    box.innerHTML = list.length ? list.map(encCardHTML).join('') :
+      '<div class="empty ref-empty"><p class="empty-title">No articles match</p><p>Try a different word, or choose another category above.</p></div>';
+  }
+
+  function renderEncyclopediaList() {
+    ui.encFilter = { q: '', cat: 'all' };
+    var html = '<section class="ref-view">' +
+      '<header class="ref-head"><p class="hero-kicker">Encyclopedia</p>' +
+      '<h1 class="ref-title">Scriptures, concepts, and people explained</h1>' +
+      '<p class="ref-sub">Short introductions from Wikipedia to the texts you read, the ideas they teach, and the figures and deities in them.</p></header>' +
+      '<div class="ref-controls">' +
+      '<div class="search-wrap"><span class="search-icon" aria-hidden="true">' + SEARCH_ICON + '</span>' +
+      '<input type="search" id="encSearch" class="ref-search" placeholder="Search articles&hellip;" aria-label="Search encyclopedia articles" autocomplete="off"></div>' +
+      '<div class="cat-row" id="encCats" role="group" aria-label="Filter articles by category">' + chipsHTML('enc', 'All articles', 'all') + '</div></div>' +
+      '<div class="results-head"><span id="encCount"></span></div>' +
+      '<div class="enc-grid" id="encResults"></div></section>';
+    view.innerHTML = html;
+    document.title = 'Encyclopedia — Shruti';
+    updateEncResults();
+    window.scrollTo(0, 0);
+  }
+
+  function renderEncyclopediaArticle(route) {
+    var a = encById[route.id];
+    if (!a) {
+      view.innerHTML = notFoundHTML('Article', '#/encyclopedia', 'encyclopedia');
+      document.title = 'Article not found — Shruti';
+      return;
+    }
+    var paras = String(a.text || '').split(/\n{2,}/).map(function (p) {
+      return '<p>' + esc(p) + '</p>';
+    }).join('');
+    var terms = lexByEnc[a.id] || [];
+    var related = ((encyclopedia && encyclopedia.articles) || []).filter(function (x) {
+      return x.id !== a.id && x.category === a.category;
+    }).slice(0, 4);
+    var html = '<article class="ref-article">' +
+      '<a class="side-back" href="#/encyclopedia">&larr; Encyclopedia</a>' +
+      '<header class="ref-head"><p class="crumb">' + esc(a.category) + '</p>' +
+      '<h1 class="ref-title">' + esc(a.title) + '</h1></header>' +
+      '<div class="enc-body">' + paras + '</div>' +
+      '<p class="src-note">From <a href="' + attr(a.url) + '" target="_blank" rel="noopener noreferrer">Wikipedia</a>, the free encyclopedia. Text available under <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener noreferrer">CC BY-SA 4.0</a>, trimmed for this app.</p>' +
+      (terms.length ? '<section class="rel-block"><h2 class="rel-title">In the lexicon</h2><div class="rel-chips">' +
+        terms.map(function (t) {
+          return '<a class="term-chip" href="#/lexicon/' + encodeURIComponent(t.id) + '"><span lang="sa">' + esc(t.deva) + '</span> ' + esc(t.term) + '</a>';
+        }).join('') + '</div></section>' : '') +
+      (related.length ? '<section class="rel-block"><h2 class="rel-title">Related articles</h2><div class="rel-grid">' +
+        related.map(encCardHTML).join('') + '</div></section>' : '') +
+      '</article>';
+    view.innerHTML = html;
+    document.title = a.title + ' — Encyclopedia — Shruti';
+    window.scrollTo(0, 0);
+  }
+
+  function lexCardHTML(t) {
+    var meta = t.cat + (t.occTotal ? ' · ' + t.occTotal + (t.occTotal === 1 ? ' verse' : ' verses') + ' in the Gita' : '');
+    return '<a class="lex-card" href="#/lexicon/' + encodeURIComponent(t.id) + '">' +
+      '<span class="lex-top"><span class="lex-term">' + esc(t.term) + '</span><span class="lex-deva" lang="sa">' + esc(t.deva) + '</span></span>' +
+      '<span class="lex-gloss">' + esc(t.gloss) + '</span>' +
+      '<span class="lex-meta">' + esc(meta) + '</span></a>';
+  }
+
+  function updateLexResults() {
+    var box = document.getElementById('lexResults');
+    if (!box) return;
+    var f = ui.lexFilter;
+    var q = fold(f.q.trim());
+    var list = ((lexicon && lexicon.terms) || []).filter(function (t) {
+      if (f.cat !== 'all' && t.cat !== f.cat) return false;
+      if (q && t._hay.indexOf(q) === -1) return false;
+      return true;
+    });
+    if (q) list = list.slice().sort(function (a, b) { return rankMatch(fold(a.term), fold(a.gloss), q) - rankMatch(fold(b.term), fold(b.gloss), q); });
+    var countEl = document.getElementById('lexCount');
+    if (countEl) countEl.textContent = list.length ? list.length + (list.length === 1 ? ' term' : ' terms') + ' shown' : '';
+    box.innerHTML = list.length ? list.map(lexCardHTML).join('') :
+      '<div class="empty ref-empty"><p class="empty-title">No terms match</p><p>Try a different spelling, or choose another category above.</p></div>';
+  }
+
+  function renderLexiconList() {
+    ui.lexFilter = { q: '', cat: 'all' };
+    var html = '<section class="ref-view">' +
+      '<header class="ref-head"><p class="hero-kicker">Lexicon</p>' +
+      '<h1 class="ref-title">Sanskrit words of the scriptures</h1>' +
+      '<p class="ref-sub">Short meanings and Monier-Williams dictionary senses for key terms, with links to the Bhagavad Gita verses where each word appears.</p></header>' +
+      '<div class="ref-controls">' +
+      '<div class="search-wrap"><span class="search-icon" aria-hidden="true">' + SEARCH_ICON + '</span>' +
+      '<input type="search" id="lexSearch" class="ref-search" placeholder="Search terms or meanings&hellip;" aria-label="Search the lexicon" autocomplete="off"></div>' +
+      '<div class="cat-row" id="lexCats" role="group" aria-label="Filter terms by category">' + chipsHTML('lex', 'All terms', 'all') + '</div></div>' +
+      '<div class="results-head"><span id="lexCount"></span></div>' +
+      '<div class="lex-grid" id="lexResults"></div></section>';
+    view.innerHTML = html;
+    document.title = 'Lexicon — Shruti';
+    updateLexResults();
+    window.scrollTo(0, 0);
+  }
+
+  function renderLexiconTerm(route) {
+    var t = lexById[route.id];
+    if (!t) {
+      view.innerHTML = notFoundHTML('Term', '#/lexicon', 'lexicon');
+      document.title = 'Term not found — Shruti';
+      return;
+    }
+    var enc = t.enc && encById[t.enc] ? encById[t.enc] : null;
+    var senses = t.senses || [];
+    var occ = t.occ || [];
+    var html = '<article class="ref-article term-article">' +
+      '<a class="side-back" href="#/lexicon">&larr; Lexicon</a>' +
+      '<header class="term-head"><p class="crumb">' + esc(t.cat) + '</p>' +
+      '<div class="term-title-row"><h1 class="ref-title">' + esc(t.term) + '</h1>' +
+      '<span class="term-deva" lang="sa">' + esc(t.deva) + '</span></div>' +
+      '<p class="term-gloss">' + esc(t.gloss) + '</p></header>' +
+      (senses.length ? '<section class="sense-block"><h2 class="rel-title">From the dictionary</h2>' +
+        '<ol class="sense-list">' + senses.map(function (s) { return '<li>' + esc(s) + '</li>'; }).join('') + '</ol>' +
+        '<p class="src-note">Monier-Williams, <em>A Sanskrit-English Dictionary</em> (1899), via Cologne Digital Sanskrit Dictionaries (CC BY-SA 4.0). Abridged.</p></section>' : '') +
+      (t.occTotal ? '<section class="occ-block"><h2 class="rel-title">In the Bhagavad Gita<span class="occ-count">' + t.occTotal + (t.occTotal === 1 ? ' verse' : ' verses') + '</span></h2>' +
+        '<div class="occ-list">' + occ.map(function (o) {
+          return '<a class="occ-chip" href="' + linkRead('bhagavad-gita', o[0], o[1]) + '" aria-label="Open Bhagavad Gita verse ' + attr(o[2]) + '">' + esc(o[2]) + '</a>';
+        }).join('') + '</div>' +
+        (t.occTotal > occ.length ? '<p class="occ-note">Showing the first ' + occ.length + ' of ' + t.occTotal + ' verses.</p>' : '') +
+        '</section>' : '') +
+      (enc ? '<section class="rel-block"><h2 class="rel-title">Read more</h2>' + encCardHTML(enc) + '</section>' : '') +
+      '</article>';
+    view.innerHTML = html;
+    document.title = t.term + ' — Lexicon — Shruti';
+    window.scrollTo(0, 0);
+  }
+
   /* ---------- routing ---------- */
 
   function renderRoute(opts) {
@@ -828,6 +1081,12 @@
     } else if (route.name === 'notes') {
       ui.composer = null;
       renderNotes(route);
+    } else if (route.name === 'encyclopedia') {
+      ui.composer = null;
+      if (route.id) renderEncyclopediaArticle(route); else renderEncyclopediaList();
+    } else if (route.name === 'lexicon') {
+      ui.composer = null;
+      if (route.id) renderLexiconTerm(route); else renderLexiconList();
     } else {
       ui.composer = null;
       renderLibrary();
@@ -887,6 +1146,20 @@
         b.setAttribute('aria-pressed', b.dataset.color === ui.notesFilter.color ? 'true' : 'false');
       });
       updateNotesResults();
+    } else if (action === 'enc-cat') {
+      ui.encFilter.cat = el.dataset.cat;
+      var catRow = document.getElementById('encCats');
+      if (catRow) Array.prototype.forEach.call(catRow.querySelectorAll('.chip'), function (b) {
+        b.setAttribute('aria-pressed', b.dataset.cat === ui.encFilter.cat ? 'true' : 'false');
+      });
+      updateEncResults();
+    } else if (action === 'lex-cat') {
+      ui.lexFilter.cat = el.dataset.cat;
+      var catRow = document.getElementById('lexCats');
+      if (catRow) Array.prototype.forEach.call(catRow.querySelectorAll('.chip'), function (b) {
+        b.setAttribute('aria-pressed', b.dataset.cat === ui.lexFilter.cat ? 'true' : 'false');
+      });
+      updateLexResults();
     }
   }
 
@@ -955,9 +1228,16 @@
   }
 
   function onViewInput(e) {
-    if (e.target && e.target.id === 'noteSearch') {
+    if (!e.target) return;
+    if (e.target.id === 'noteSearch') {
       ui.notesFilter.q = e.target.value;
       updateNotesResults();
+    } else if (e.target.id === 'encSearch') {
+      ui.encFilter.q = e.target.value;
+      updateEncResults();
+    } else if (e.target.id === 'lexSearch') {
+      ui.lexFilter.q = e.target.value;
+      updateLexResults();
     }
   }
 
@@ -1036,14 +1316,21 @@
   async function init() {
     marks = loadMarks();
     try {
-      var res = await fetch('data/library.json');
-      if (!res.ok) throw new Error('HTTP ' + res.status);
-      library = await res.json();
+      var res = await Promise.all([
+        fetch('data/library.json'),
+        fetch('data/encyclopedia.json'),
+        fetch('data/lexicon.json')
+      ]);
+      res.forEach(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); });
+      library = await res[0].json();
+      encyclopedia = await res[1].json();
+      lexicon = await res[2].json();
     } catch (e) {
       showError();
       return;
     }
     buildIndex();
+    buildRefIndex();
     bindEvents();
     renderRoute();
     registerServiceWorker();
