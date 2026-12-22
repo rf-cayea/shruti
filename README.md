@@ -1,6 +1,6 @@
 # Shruti
 
-Shruti is a progressive web app (PWA) for reading and studying Hindu scriptures. It works offline, keeps notes and highlights on the device, and has no build step. The app is plain HTML, CSS, and JavaScript.
+Shruti is a progressive web app (PWA) for reading and studying Hindu scriptures. It works offline, keeps notes, bookmarks, and highlights on the device, and has no build step. The app is plain HTML, CSS, and JavaScript.
 
 **Live site:** https://rf-cayea.github.io/shruti/  
 **Repository:** https://github.com/rf-cayea/shruti
@@ -16,9 +16,16 @@ Shruti is a progressive web app (PWA) for reading and studying Hindu scriptures.
 - **Scripture search** across every translation and transliteration, with scope filter, highlighted excerpts, and links that jump to the passage.
 - **Encyclopedia** with 101 Wikipedia topic articles, and the Encyclopedia of Hinduism (A–Z, loaded on demand).
 - **Sanskrit lexicon** with 98 terms, meanings, and links to Gita verses.
-- **Study tools**: highlights in four colours, notes, search and filters on notes, and saved reading position.
+- **Study tools**: highlights in four colours, notes, bookmarks, verse and passage selection, share, search and filters on notes and bookmarks, and saved reading position.
 - **Offline use**: app shell, encyclopedia, and visited search data are cached by a service worker. The offline library (Bhagavad Gita, twelve Upanishads, Valmiki Ramayana, and Mahabharata) is always available offline. For Srimad Bhagavatam, Ramcharitmanas, and the Vedas, use **Save offline** in the reader to keep a section on the device.
 - **Update prompt**: when a new service worker is ready, a small bar shows a Reload button.
+
+## Bookmarks, selection, and sharing
+
+- **Bookmark a verse or passage:** click **☆ Bookmark** under any verse or passage. Bookmarked items appear under **Bookmarks** in the top bar, with search and a scripture filter.
+- **Select verses or passages:** click **Select** under each verse or passage. The bar at the bottom of the screen can bookmark all selected items, share them, or clear the selection. Press Escape to clear.
+- **Share a passage:** click **Share** on a verse or passage, in the selection bar, or in a bookmark. On devices that support the Web Share API, the share sheet opens. Otherwise, Shruti copies the text and link to the clipboard.
+- **Share selected text:** select words in a passage and click **Share** in the selection toolbar. The shared text includes the reference and a link to the passage.
 
 ## Run locally
 

@@ -41,6 +41,8 @@
     pendingSel: null, // { key, start, end, text }
     popover: null, // { key, start, end, text }
     notesFilter: { q: '', textId: '', kind: 'all', color: 'all' },
+    bookmarkFilter: { q: '', textId: '' },
+    selected: {},
     encFilter: { q: '', cat: 'all' },
     lexFilter: { q: '', cat: 'all' },
     eohFilter: { q: '', letter: 'A' },
@@ -56,6 +58,7 @@
   var popover = document.getElementById('popover');
   var overlay = document.getElementById('overlay');
   var selTimer = null;
+  var toastTimer = null;
 
   /* ---------- small helpers ---------- */
 
@@ -107,6 +110,7 @@
     return {
       highlights: {},
       notes: {},
+      bookmarks: {},
       prefs: { sanskrit: true, translit: false, alt: false },
       lastRead: null
     };
@@ -121,6 +125,7 @@
       if (data && typeof data === 'object') {
         base.highlights = data.highlights && typeof data.highlights === 'object' ? data.highlights : {};
         base.notes = data.notes && typeof data.notes === 'object' ? data.notes : {};
+        base.bookmarks = data.bookmarks && typeof data.bookmarks === 'object' ? data.bookmarks : {};
         base.prefs = Object.assign(base.prefs, data.prefs || {});
         base.lastRead = data.lastRead || null;
       }
@@ -144,6 +149,26 @@
     for (k in marks.highlights) if (k.indexOf(prefix) === 0) n += marks.highlights[k].length;
     for (k in marks.notes) if (k.indexOf(prefix) === 0) n += marks.notes[k].length;
     return n;
+  }
+
+  function totalBookmarks() {
+    var n = 0, k;
+    for (k in marks.bookmarks) if (Object.prototype.hasOwnProperty.call(marks.bookmarks, k)) n++;
+    return n;
+  }
+
+  function isBookmarked(key) {
+    return !!(marks.bookmarks && marks.bookmarks[key]);
+  }
+
+  function showToast(msg, isError) {
+    var el = document.getElementById('toast');
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.toggle('is-error', !!isError);
+    el.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.hidden = true; }, 2600);
   }
 
   /* ---------- data index ---------- */
@@ -236,6 +261,7 @@
     var keys = {}, k;
     for (k in marks.highlights) if (Object.prototype.hasOwnProperty.call(marks.highlights, k)) keys[k] = 1;
     for (k in marks.notes) if (Object.prototype.hasOwnProperty.call(marks.notes, k)) keys[k] = 1;
+    for (k in marks.bookmarks) if (Object.prototype.hasOwnProperty.call(marks.bookmarks, k)) keys[k] = 1;
     var jobs = [];
     Object.keys(keys).forEach(function (key) {
       if (passageIndex.has(key)) return;
@@ -719,6 +745,9 @@
     if (seg[0] === 'read' && seg[1]) {
       return { name: 'reader', textId: seg[1], sectionId: seg[2] || null, at: params.get('at') || null };
     }
+    if (seg[0] === 'bookmarks') {
+      return { name: 'bookmarks' };
+    }
     if (seg[0] === 'notes') {
       return { name: 'notes', textId: params.get('text') || '' };
     }
@@ -760,6 +789,12 @@
     var badge = document.getElementById('markCount');
     badge.textContent = String(n);
     badge.hidden = n === 0;
+    var bn = totalBookmarks();
+    var bBadge = document.getElementById('bookmarkCount');
+    if (bBadge) {
+      bBadge.textContent = String(bn);
+      bBadge.hidden = bn === 0;
+    }
   }
 
   /* ---------- restore sidebar / popups ---------- */
@@ -936,8 +971,9 @@
     var ranges = marks.highlights[key];
     var labelPrefix = p.kind === 'verse' ? 'Verse' : (p.kind === 'purport' ? 'Purport' : 'Passage');
     var composing = ui.composer && ui.composer.key === key;
+    var selected = !!ui.selected[key];
     var mainLang = (text.lang && text.lang !== 'en') ? ' lang="' + attr(text.lang) + '"' : '';
-    var html = '<article class="passage" data-key="' + attr(key) + '" data-passage="' + attr(p.id) + '">';
+    var html = '<article class="passage' + (selected ? ' is-selected' : '') + '" data-key="' + attr(key) + '" data-passage="' + attr(p.id) + '">';
     if (p.label) html += '<div class="passage-label">' + labelPrefix + ' ' + esc(p.label) + '</div>';
     html += '<div class="passage-text"' + mainLang + '>' + highlightHTML(p.text, ranges) + '</div>';
     if (text.hasSanskrit && marks.prefs.sanskrit && p.sanskrit) {
@@ -955,7 +991,9 @@
         '" data-action="mark-passage" data-key="' + attr(key) + '" data-color="' + c.id +
         '" title="Highlight this whole passage in ' + c.label + '" aria-label="Highlight this whole passage in ' + c.label + '"></button>';
     });
-    html += '</span><button class="action-btn" data-action="compose-note" data-key="' + attr(key) + '">+ Note</button></div>';
+    html += '</span><button class="action-btn" data-action="compose-note" data-key="' + attr(key) + '">+ Note</button>' +
+      bookmarkButtonHTML(key) + selectButtonHTML(key) +
+      '<button class="action-btn" data-action="share-passage" data-key="' + attr(key) + '">Share</button></div>';
     html += '<div class="passage-composer">' + (composing ? composerHTML(ui.composer.quote, key) : '') + '</div>';
     html += '<div class="passage-notes">' + notesInnerHTML(key) + '</div>';
     html += '</article>';
@@ -1069,9 +1107,11 @@
         '</footer>';
     }
     html += '</div></div>';
+    html += '<div class="select-bar" id="selectBar" role="region" aria-label="Selected passages" hidden></div>';
 
     view.innerHTML = html;
     document.title = (section.title === text.title ? text.title : section.title + ' · ' + text.title) + ' — Shruti';
+    updateSelectBar();
 
     var compInput = view.querySelector('.composer-input');
     if (compInput) {
@@ -1275,7 +1315,8 @@
     COLORS.forEach(function (c) {
       html += '<button class="dot dot-' + c.id + '" data-sel-color="' + c.id + '" title="Highlight in ' + c.label + '" aria-label="Highlight in ' + c.label + '"></button>';
     });
-    html += '<button class="sel-note" data-sel-note="1">+ Note</button>';
+    html += '<button class="sel-note" data-sel-note="1">+ Note</button>' +
+      '<button class="sel-share" data-sel-share="1">Share</button>';
     toolbar.innerHTML = html;
     var w = toolbar.offsetWidth, h = toolbar.offsetHeight;
     var r = info.rect;
@@ -1334,6 +1375,199 @@
     if (top + h > window.innerHeight - 8) top = Math.max(8, rect.top - h - 8);
     popover.style.left = left + 'px';
     popover.style.top = top + 'px';
+  }
+
+  /* ---------- bookmarks, selection, and sharing ---------- */
+
+  function bookmarkButtonHTML(key) {
+    var on = isBookmarked(key);
+    return '<button type="button" class="action-btn bookmark-btn' + (on ? ' is-on' : '') +
+      '" data-action="toggle-bookmark" data-key="' + attr(key) + '" aria-pressed="' + (on ? 'true' : 'false') +
+      '" title="' + (on ? 'Remove bookmark' : 'Bookmark this passage') + '">' +
+      (on ? '&#9733; Bookmarked' : '&#9734; Bookmark') + '</button>';
+  }
+
+  function selectButtonHTML(key) {
+    var on = !!ui.selected[key];
+    return '<button type="button" class="action-btn select-btn' + (on ? ' is-on' : '') +
+      '" data-action="toggle-select-passage" data-key="' + attr(key) + '" aria-pressed="' + (on ? 'true' : 'false') + '">' +
+      (on ? 'Selected' : 'Select') + '</button>';
+  }
+
+  function setBookmark(key, on) {
+    if (!passageIndex.has(key)) return;
+    if (on) marks.bookmarks[key] = { createdAt: Date.now() };
+    else delete marks.bookmarks[key];
+    saveMarks();
+    updateHeader();
+  }
+
+  function refreshBookmarkUI(key) {
+    var art = view.querySelector('article.passage[data-key="' + selEsc(key) + '"]');
+    if (!art) return;
+    var btn = art.querySelector('[data-action="toggle-bookmark"]');
+    if (!btn) return;
+    var on = isBookmarked(key);
+    btn.classList.toggle('is-on', on);
+    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    btn.title = on ? 'Remove bookmark' : 'Bookmark this passage';
+    btn.innerHTML = on ? '&#9733; Bookmarked' : '&#9734; Bookmark';
+  }
+
+  function toggleBookmark(key) {
+    if (!passageIndex.has(key)) return;
+    var on = !isBookmarked(key);
+    setBookmark(key, on);
+    refreshBookmarkUI(key);
+    showToast(on ? 'Bookmark added.' : 'Bookmark removed.');
+  }
+
+  function passageLink(info) {
+    return location.origin + location.pathname + linkRead(info.textId, info.sectionId, info.passageId);
+  }
+
+  function passageShareText(info, quote) {
+    return (quote || info.text) + '\n\n— ' + refLabel(info) + '\n' + passageLink(info);
+  }
+
+  function fallbackCopy(text) {
+    try {
+      var ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.top = '-1000px';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      ta.setSelectionRange(0, text.length);
+      var ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      return !!ok;
+    } catch (e) { return false; }
+  }
+
+  function copyText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      return navigator.clipboard.writeText(text).then(function () { return true; }).catch(function () { return fallbackCopy(text); });
+    }
+    return Promise.resolve(fallbackCopy(text));
+  }
+
+  async function shareOrCopy(title, text) {
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: title, text: text });
+        return 'shared';
+      } catch (e) {
+        if (e && e.name === 'AbortError') return 'cancelled';
+      }
+    }
+    return (await copyText(text)) ? 'copied' : 'failed';
+  }
+
+  async function handleShare(title, text) {
+    var res = await shareOrCopy(title, text);
+    if (res === 'shared') showToast('Shared.');
+    else if (res === 'copied') showToast('Copied to clipboard.');
+    else if (res === 'failed') showToast('Could not share. Copy the text by hand.', true);
+  }
+
+  function sharePassageByKey(key) {
+    var info = passageIndex.get(key);
+    if (!info) return;
+    handleShare(refLabel(info) + ' — Shruti', passageShareText(info));
+  }
+
+  function selectedKeys() {
+    return Object.keys(ui.selected).filter(function (k) { return ui.selected[k]; });
+  }
+
+  function selectedItems() {
+    var order = {};
+    Array.prototype.forEach.call(view.querySelectorAll('.passages article.passage'), function (art, i) {
+      order[art.dataset.key] = i;
+    });
+    return selectedKeys().map(function (k) { return { key: k, info: passageIndex.get(k) }; })
+      .filter(function (x) { return !!x.info; })
+      .sort(function (a, b) { return (order[a.key] || 0) - (order[b.key] || 0); });
+  }
+
+  function updateSelectBar() {
+    var bar = document.getElementById('selectBar');
+    if (!bar) return;
+    var keys = selectedKeys();
+    if (!keys.length) {
+      bar.hidden = true;
+      bar.innerHTML = '';
+      return;
+    }
+    bar.hidden = false;
+    bar.innerHTML = '<span class="select-count">' + keys.length + ' selected</span>' +
+      '<button type="button" class="select-action" data-action="bookmark-selected">&#9734; Bookmark</button>' +
+      '<button type="button" class="select-action" data-action="share-selected">Share</button>' +
+      '<button type="button" class="select-action ghost" data-action="clear-selected">Clear</button>';
+  }
+
+  function syncSelectionUI() {
+    Array.prototype.forEach.call(view.querySelectorAll('.passages article.passage'), function (art) {
+      var on = !!ui.selected[art.dataset.key];
+      art.classList.toggle('is-selected', on);
+      var btn = art.querySelector('[data-action="toggle-select-passage"]');
+      if (btn) {
+        btn.classList.toggle('is-on', on);
+        btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+        btn.innerHTML = on ? 'Selected' : 'Select';
+      }
+    });
+    updateSelectBar();
+  }
+
+  function toggleSelectPassage(key) {
+    if (!passageIndex.has(key)) return;
+    if (ui.selected[key]) delete ui.selected[key]; else ui.selected[key] = true;
+    syncSelectionUI();
+  }
+
+  function clearPassageSelection() {
+    ui.selected = {};
+    syncSelectionUI();
+  }
+
+  function bookmarkSelected() {
+    var items = selectedItems();
+    if (!items.length) return;
+    var added = 0;
+    items.forEach(function (it) {
+      if (!isBookmarked(it.key)) {
+        marks.bookmarks[it.key] = { createdAt: Date.now() };
+        added++;
+        refreshBookmarkUI(it.key);
+      }
+    });
+    if (added) {
+      saveMarks();
+      updateHeader();
+      showToast(added + (added === 1 ? ' bookmark added.' : ' bookmarks added.'));
+    } else {
+      showToast('Those passages are already bookmarked.');
+    }
+  }
+
+  function shareSelected() {
+    var items = selectedItems();
+    if (!items.length) return;
+    var first = items[0].info;
+    var heading = first.textTitle + (first.sectionTitle && first.sectionTitle !== first.textTitle ? ' · ' + first.sectionTitle : '');
+    var lines = [heading, ''];
+    items.forEach(function (it) {
+      var info = it.info;
+      var ref = info.label ? ((info.kind === 'verse' ? 'Verse ' : 'Passage ') + info.label) : '';
+      if (ref) lines.push(ref);
+      lines.push(info.text, '');
+    });
+    lines.push(passageLink(first));
+    handleShare(heading + ' — Shruti', lines.join('\n').replace(/\n+$/, ''));
   }
 
   /* ---------- notes view ---------- */
@@ -1432,6 +1666,82 @@
         : '';
     }
     entriesEl.innerHTML = entries.length ? entries.map(entryHTML).join('') : emptyNotesHTML();
+  }
+
+  function bookmarkEmptyHTML() {
+    var f = ui.bookmarkFilter;
+    var filtered = f.q.trim() || f.textId;
+    if (filtered) {
+      return '<div class="empty"><p class="empty-title">Nothing matches those filters</p><p>Try a different word, or widen the filter above.</p></div>';
+    }
+    return '<div class="empty"><p class="empty-title">No bookmarks yet</p>' +
+      '<p>Open a passage and click &ldquo;&#9734; Bookmark&rdquo;. You can also select verses or passages and bookmark them together.</p>' +
+      '<a class="btn btn-primary" href="#/">Go to the library</a></div>';
+  }
+
+  function buildBookmarkEntries() {
+    var f = ui.bookmarkFilter;
+    var needle = f.q.trim().toLowerCase();
+    var out = [];
+    for (var k in marks.bookmarks) {
+      if (!Object.prototype.hasOwnProperty.call(marks.bookmarks, k)) continue;
+      var info = passageIndex.get(k);
+      if (!info) continue;
+      if (f.textId && info.textId !== f.textId) continue;
+      if (needle) {
+        var hay = [info.text, refLabel(info), info.textTitle].join(' ').toLowerCase();
+        if (hay.indexOf(needle) === -1) continue;
+      }
+      out.push({ key: k, info: info, createdAt: (marks.bookmarks[k] && marks.bookmarks[k].createdAt) || 0 });
+    }
+    out.sort(function (a, b) { return b.createdAt - a.createdAt; });
+    return out;
+  }
+
+  function bookmarkEntryHTML(e) {
+    var info = e.info;
+    return '<article class="entry bookmark-entry">' +
+      '<div class="entry-top"><span class="entry-badge">&#9733; Bookmark</span><time>' + esc(fmtDate(e.createdAt)) + '</time></div>' +
+      '<p class="entry-note">' + esc(info.text) + '</p>' +
+      '<div class="entry-foot"><button class="linkbtn" data-action="notes-open" data-key="' + attr(e.key) + '">' + esc(refLabel(info)) + '</button>' +
+      '<span class="entry-actions"><button class="rm-btn" data-action="share-bookmark" data-key="' + attr(e.key) + '">Share</button>' +
+      '<button class="rm-btn" data-action="delete-bookmark" data-key="' + attr(e.key) + '">Remove</button></span></div></article>';
+  }
+
+  function updateBookmarksResults() {
+    var entriesEl = document.getElementById('bookmarkEntries');
+    if (!entriesEl) return;
+    var entries = buildBookmarkEntries();
+    var countEl = document.getElementById('bookmarkResultsCount');
+    if (countEl) {
+      countEl.textContent = entries.length
+        ? entries.length + (entries.length === 1 ? ' bookmark' : ' bookmarks') + ' shown'
+        : '';
+    }
+    entriesEl.innerHTML = entries.length ? entries.map(bookmarkEntryHTML).join('') : bookmarkEmptyHTML();
+  }
+
+  async function renderBookmarks(route, seq) {
+    ui.bookmarkFilter = { q: '', textId: '' };
+    var html = '<section class="notes-view bookmarks-view">' +
+      '<header class="notes-head"><h1>Your bookmarks</h1>' +
+      '<p class="notes-sub">Verses and passages you saved for later. Open one to read it in context, or share it.</p></header>' +
+      '<div class="notes-controls">' +
+      '<div class="search-wrap"><span class="search-icon" aria-hidden="true">' + SEARCH_ICON + '</span>' +
+      '<input type="search" id="bookmarkSearch" placeholder="Search bookmarks&hellip;" value="" aria-label="Search bookmarks" autocomplete="off"></div>' +
+      '<div class="filter-row"><label class="field"><span>Scripture</span><select id="filterBookmarkText">' +
+      '<option value="">All scriptures</option>' +
+      texts.map(function (t) { return '<option value="' + attr(t.id) + '">' + esc(t.title) + '</option>'; }).join('') +
+      '</select></label></div></div>' +
+      '<div class="results-head"><span id="bookmarkResultsCount"></span></div>' +
+      '<div class="entries" id="bookmarkEntries"></div></section>';
+    view.innerHTML = html;
+    document.title = 'Bookmarks — Shruti';
+    window.scrollTo(0, 0);
+    updateBookmarksResults();
+    await ensureMarkedSections();
+    if (seq !== renderSeq) return;
+    updateBookmarksResults();
   }
 
   async function renderNotes(route, seq) {
@@ -1845,6 +2155,7 @@
     opts = opts || {};
     closePopover();
     hideToolbar();
+    if (!opts.keepScroll) ui.selected = {};
     overlay.hidden = true;
     ui.sidebarOpen = false;
     var route = parseRoute();
@@ -1852,6 +2163,9 @@
     updateHeader(route);
     if (route.name === 'reader') {
       renderReader(route, !!opts.keepScroll, seq);
+    } else if (route.name === 'bookmarks') {
+      ui.composer = null;
+      renderBookmarks(route, seq);
     } else if (route.name === 'notes') {
       ui.composer = null;
       renderNotes(route, seq);
@@ -1922,6 +2236,26 @@
       removeHighlight(key, Number(el.dataset.start), Number(el.dataset.end));
     } else if (action === 'notes-open') {
       openFromNotes(key);
+    } else if (action === 'toggle-bookmark') {
+      toggleBookmark(key);
+    } else if (action === 'share-passage') {
+      sharePassageByKey(key);
+    } else if (action === 'toggle-select-passage') {
+      toggleSelectPassage(key);
+    } else if (action === 'bookmark-selected') {
+      bookmarkSelected();
+    } else if (action === 'share-selected') {
+      shareSelected();
+    } else if (action === 'clear-selected') {
+      clearPassageSelection();
+    } else if (action === 'delete-bookmark') {
+      if (isBookmarked(key)) {
+        setBookmark(key, false);
+        showToast('Bookmark removed.');
+      }
+      if (parseRoute().name === 'bookmarks') updateBookmarksResults();
+    } else if (action === 'share-bookmark') {
+      sharePassageByKey(key);
     } else if (action === 'filter-color') {
       ui.notesFilter.color = el.dataset.color;
       Array.prototype.forEach.call(view.querySelectorAll('#colorFilter .chip'), function (b) {
@@ -1963,7 +2297,8 @@
   function onToolbarClick(e) {
     var noteBtn = e.target.closest('[data-sel-note]');
     var colorBtn = e.target.closest('[data-sel-color]');
-    if (!noteBtn && !colorBtn) return;
+    var shareBtn = e.target.closest('[data-sel-share]');
+    if (!noteBtn && !colorBtn && !shareBtn) return;
     var sel = ui.pendingSel;
     if (!sel) return;
     e.preventDefault();
@@ -1977,6 +2312,11 @@
       clearSelection();
       refreshPassage(sel.key);
       updateHeader();
+    } else if (shareBtn) {
+      hideToolbar();
+      clearSelection();
+      var info = passageIndex.get(sel.key);
+      if (info) handleShare(refLabel(info) + ' — Shruti', sel.text + '\n\n— ' + refLabel(info) + '\n' + passageLink(info));
     }
   }
 
@@ -2014,6 +2354,7 @@
       if (!toolbar.hidden) { hideToolbar(); return; }
       if (ui.sidebarOpen) { closeSidebar(); return; }
       if (ui.composer) { closeComposer(); return; }
+      if (selectedKeys().length) { clearPassageSelection(); return; }
     }
     if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && ui.composer) {
       var key = ui.composer.key;
@@ -2029,6 +2370,9 @@
     if (e.target.id === 'noteSearch') {
       ui.notesFilter.q = e.target.value;
       updateNotesResults();
+    } else if (e.target.id === 'bookmarkSearch') {
+      ui.bookmarkFilter.q = e.target.value;
+      updateBookmarksResults();
     } else if (e.target.id === 'encSearch') {
       ui.encFilter.q = e.target.value;
       updateEncResults();
@@ -2050,6 +2394,9 @@
     if (e.target.id === 'filterText') {
       ui.notesFilter.textId = e.target.value;
       updateNotesResults();
+    } else if (e.target.id === 'filterBookmarkText') {
+      ui.bookmarkFilter.textId = e.target.value;
+      updateBookmarksResults();
     } else if (e.target.id === 'filterKind') {
       ui.notesFilter.kind = e.target.value;
       var cf = document.getElementById('colorFilter');
