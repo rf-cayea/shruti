@@ -1734,3 +1734,26 @@ mark.hl:hover { filter: brightness(0.95); }
   .src-tabs { width: 100%; }
   .src-tab { flex: 1 1 auto; text-align: center; }
 }
+
+/* ---------- Update prompt ---------- */
+
+.update-toast {
+  position: fixed;
+  left: 50%;
+  bottom: max(18px, calc(env(safe-area-inset-bottom, 0px) + 12px));
+  transform: translateX(-50%);
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: calc(100vw - 24px);
+  padding: 8px 9px 8px 18px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  font-size: 0.88rem;
+  line-height: 1.35;
+}
+
+.update-toast .btn { flex: none; padding: 5px 15px; }

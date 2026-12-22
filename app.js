@@ -1597,8 +1597,45 @@
   function registerServiceWorker() {
     if (!('serviceWorker' in navigator)) return;
     if (location.protocol !== 'https:' && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') return;
+    var reloading = false;
+    var promptShown = false;
+
+    function promptUpdate(worker) {
+      if (promptShown) return;
+      promptShown = true;
+      var bar = document.createElement('div');
+      bar.id = 'updateToast';
+      bar.className = 'update-toast';
+      bar.setAttribute('role', 'status');
+      bar.setAttribute('aria-live', 'polite');
+      bar.innerHTML = '<span>A new version of Shruti is ready.</span>' +
+        '<button type="button" class="btn btn-primary" id="updateReload">Reload</button>';
+      document.body.appendChild(bar);
+      bar.querySelector('#updateReload').addEventListener('click', function () {
+        reloading = true;
+        if (worker) worker.postMessage({ type: 'SKIP_WAITING' });
+        else location.reload();
+      });
+    }
+
+    navigator.serviceWorker.addEventListener('controllerchange', function () {
+      if (reloading) location.reload();
+    });
+
     function doRegister() {
-      navigator.serviceWorker.register('sw.js').catch(function () { /* offline features unavailable */ });
+      navigator.serviceWorker.register('sw.js').then(function (reg) {
+        if (reg.waiting) promptUpdate(reg.waiting);
+        reg.addEventListener('updatefound', function () {
+          var nw = reg.installing;
+          if (!nw) return;
+          nw.addEventListener('statechange', function () {
+            if (nw.state === 'installed' && navigator.serviceWorker.controller) promptUpdate(nw);
+          });
+        });
+        document.addEventListener('visibilitychange', function () {
+          if (document.visibilityState === 'visible') reg.update().catch(function () {});
+        });
+      }).catch(function () { /* offline features unavailable */ });
     }
     if (document.readyState === 'complete') doRegister();
     else window.addEventListener('load', doRegister);

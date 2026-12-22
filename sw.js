@@ -1,5 +1,5 @@
 /* Shruti service worker: keeps the app shell and scripture data available offline. */
-const VERSION = 'shruti-v3';
+const VERSION = 'shruti-v4';
 const PRECACHE = [
   './',
   './index.html',
@@ -18,8 +18,16 @@ const PRECACHE = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(VERSION).then((cache) => cache.addAll(PRECACHE)).then(() => self.skipWaiting())
+    caches.open(VERSION).then((cache) => cache.addAll(PRECACHE)).then(async () => {
+      // Builds before v4 activated right away and had no update prompt.
+      // Take over once from those users; later versions wait for the Reload button.
+      if (await caches.has('shruti-v3')) await self.skipWaiting();
+    })
   );
+});
+
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') self.skipWaiting();
 });
 
 self.addEventListener('activate', (event) => {
