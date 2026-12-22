@@ -1,0 +1,165 @@
+# Shruti
+
+Shruti is a progressive web app (PWA) for reading and studying Hindu scriptures. It works offline, keeps notes and highlights on the device, and has no build step. The app is plain HTML, CSS, and JavaScript.
+
+**Live site:** https://rf-cayea.github.io/shruti/  
+**Repository:** https://github.com/rf-cayea/shruti
+
+## What is inside
+
+- **44 scriptures** in 5 shelves, **4,884 sections**, and **140,114 passages**:
+  - Bhagavad Gita (Shri Purohit Swami, with Swami Sivananda as an alternate reading) and 12 principal Upanishads (F. Max Müller).
+  - Srimad Bhagavatam with translation, synonyms, and purport (A.C. Bhaktivedanta Swami Prabhupada), from `srimad-bhagavatam.github.io`.
+  - Valmiki Ramayana (7 kandas) and Ramcharitmanas, from DharmicData.
+  - Mahabharata (18 parvas), from DharmicData.
+  - Rigveda, Shukla Yajurveda, Samaveda, and Atharvaveda, from DharmicData.
+- **Scripture search** across every translation and transliteration, with scope filter, highlighted excerpts, and links that jump to the passage.
+- **Encyclopedia** with 101 Wikipedia topic articles, and the Encyclopedia of Hinduism (A–Z, loaded on demand).
+- **Sanskrit lexicon** with 98 terms, meanings, and links to Gita verses.
+- **Study tools**: highlights in four colours, notes, search and filters on notes, and saved reading position.
+- **Offline use**: app shell, texts, encyclopedia, and visited search data are cached by a service worker.
+- **Update prompt**: when a new service worker is ready, a small bar shows a Reload button.
+
+## Run locally
+
+Serve the folder over HTTP from the repository folder:
+
+```sh
+cd shruti
+python3 -m http.server 3000
+```
+
+Open http://localhost:3000 in a browser. Do not open `index.html` directly from the disk; the service worker and data fetches need HTTP. `localhost` and `127.0.0.1` work without HTTPS.
+
+## Project layout
+
+```
+app.js                    App logic: routes, reader, search, notes, encyclopedia, lexicon, service worker update prompt
+index.html                App shell
+styles.css                All styles
+manifest.webmanifest      PWA manifest
+sw.js                     Service worker (precache, offline cache, update flow)
+icons/                    App icons
+data/library.json         Gita and Upanishads text and metadata
+data/encyclopedia.json    Wikipedia topic articles
+data/lexicon.json         Sanskrit lexicon
+data/catalog.json         Newer texts: metadata, shelves, section lists
+data/texts/<textId>/      One JSON file per section, loaded on demand
+data/eoh.json             Encyclopedia of Hinduism entries (loaded on demand)
+data/eoh-links.json       Lexicon term to Encyclopedia of Hinduism entry
+data/search/<textId>.json Full-text search index, one shard per text
+scripts/                  Python 3 data and maintenance scripts
+.githooks/pre-commit      Stamps sw.js before each commit
+```
+
+## Data scripts
+
+All scripts use only the Python 3 standard library. Run them from the repository root.
+
+| Script | What it does | Needs network or other folders |
+| --- | --- | --- |
+| `python3 scripts/build_library.py` | Builds `data/library.json` (Gita and Upanishads). | Network |
+| `python3 scripts/build_reference.py` | Builds `data/encyclopedia.json` and `data/lexicon.json`. | Network |
+| `python3 scripts/build_unified_library.py` | Builds `data/catalog.json`, `data/texts/`, `data/eoh.json`, `data/eoh-links.json`. | Sibling clones: `DharmicData`, `srimad-bhagavatam.github.io`, `eoh-mvc`, `hindu-scripture-app` in the parent folder; Node.js if DharmicData web data is missing |
+| `python3 scripts/build_search_index.py` | Builds `data/search/` from `library.json` and `data/texts/`. | None |
+| `python3 scripts/stamp_sw.py` | Writes the content-hash version into `sw.js`. `--check` exits 1 if it is out of date. | None |
+| `python3 scripts/make_icons.py` | Rebuilds the icons. | None |
+
+Typical order when scripture data changes:
+
+```sh
+python3 scripts/build_unified_library.py   # or build_library.py / build_reference.py
+python3 scripts/build_search_index.py
+python3 scripts/stamp_sw.py
+```
+
+The search fold rules and stop words in `scripts/build_search_index.py` must stay in sync with `fold()` and `SEARCH_STOP` in `app.js`.
+
+## Service worker versioning
+
+`sw.js` contains `const VERSION = 'shruti-<hash>';`. The version is a hash of the app shell files (`index.html`, `styles.css`, `app.js`, `manifest.webmanifest`), `icons/`, and every tracked file under `data/`, as listed by git.
+
+Enable the pre-commit hook once per clone:
+
+```sh
+git config core.hooksPath .githooks
+```
+
+With the hook enabled, every commit runs `scripts/stamp_sw.py` and stages `sw.js` if the hash changed. A new hash makes the browser see a new service worker; the new worker waits, the app shows "A new version of Shruti is ready.", and Reload switches to it.
+
+If you edit files on GitHub's web editor, the hook cannot run. Commit `sw.js` with the new version by hand, or run the script locally and push:
+
+```sh
+python3 scripts/stamp_sw.py
+git add sw.js
+git commit -m "Update service worker version"
+git push
+```
+
+Builds before v4 had no update prompt. `sw.js` still checks for the old `shruti-v3` cache and takes over once so those users are not stuck on old files.
+
+## Deploy to GitHub Pages
+
+Pages is already set up for this repository:
+
+- Source: **Deploy from a branch**
+- Branch: `main`, folder: `/ (root)`
+- HTTPS: enforced
+- URL: https://rf-cayea.github.io/shruti/
+
+One-time setup on a new repository (Settings → Pages):
+
+1. Open **Settings → Pages**.
+2. Under **Build and deployment**, set **Source** to **Deploy from a branch**.
+3. Choose branch `main` and folder `/ (root)`, then click **Save**.
+4. Wait for the "pages build and deployment" run to finish, then open the Pages URL.
+
+Deploy steps for every update:
+
+1. Make and test your changes locally (`python3 -m http.server 3000`).
+2. If texts or reference data changed, run `python3 scripts/build_unified_library.py` (as needed) and then `python3 scripts/build_search_index.py`.
+3. Check the service worker version (with the hook enabled, the commit updates it):
+   ```sh
+   python3 scripts/stamp_sw.py --check
+   ```
+4. Commit your changes:
+   ```sh
+   git add -A
+   git commit -m "Describe the change"
+   ```
+5. Push to GitHub:
+   ```sh
+   git push origin main
+   ```
+   Use a personal access token with `Contents: Read and write` for this repository, or an SSH key. Never store a token in a file in this repository.
+6. Open the repository's **Actions** tab and wait for "pages build and deployment" to finish with a green check.
+7. Open https://rf-cayea.github.io/shruti/. If an older version was open, the update prompt shows **Reload**. Click it to load the new version.
+
+To confirm a deploy reached the public site:
+
+```sh
+curl -s https://rf-cayea.github.io/shruti/sw.js | grep "const VERSION"
+curl -s https://rf-cayea.github.io/shruti/app.js | head -3
+```
+
+The version should match `git show HEAD:sw.js | grep "const VERSION"`. GitHub Pages can take a minute or two to publish.
+
+## Search notes and limits
+
+- Search covers the translation and transliteration of every non-heading passage. Devanagari is searchable where it is the main text, such as Ramcharitmanas.
+- Matching ignores case, accents, and common romanisation variants (`moksha` = `mokṣa`, `Krishna` = `Kṛṣṇa`, `Saraswati` = `Sarasvatī`). Very common words such as "the" and "and" are ignored.
+- Several words must all appear in the same passage. There is no exact-phrase search.
+- The full index is about 24.5 MB, split into 44 shards. Searching one scripture loads one shard; searching all scriptures loads all shards on first use. The service worker caches shards as they are fetched, so later searches work offline.
+- If some shards were never loaded before going offline, the status line says how many scriptures could not load.
+
+## Sources and licenses
+
+- Bhagavad Gita: Shri Purohit Swami (1935), alternate reading by Swami Sivananda. Public domain.
+- Principal Upanishads: F. Max Müller, Sacred Books of the East (1879, 1884). Public domain.
+- Srimad Bhagavatam: translation, synonyms, and purports by A.C. Bhaktivedanta Swami Prabhupada, from `srimad-bhagavatam.github.io`.
+- Valmiki Ramayana, Ramcharitmanas, Mahabharata, Rigveda, Shukla Yajurveda, Samaveda (Griffith, 1895), Atharvaveda: from DharmicData, ODbL.
+- Encyclopedia topics: Wikipedia, CC BY-SA 4.0, intro extracts trimmed for the app.
+- Encyclopedia of Hinduism: `eoh-mvc`, University of Mysore, entries trimmed for the app.
+- Lexicon: Monier-Williams, A Sanskrit-English Dictionary (1899), via Cologne Digital Sanskrit Dictionaries, CC BY-SA 4.0; abridged.
+
+Full source and license notes also appear in the app footer and on each text's reader page.
