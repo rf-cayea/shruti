@@ -1,7 +1,8 @@
 /* Shruti service worker: keeps the app shell and scripture data available offline. */
-const VERSION = 'shruti-2c44a35a0386';
+const VERSION = 'shruti-adedb2fd6fc1';
 const OFFLINE_CACHE = 'shruti-offline';
-const LIBRARY_CACHE = 'shruti-library';
+// Bundled texts are stored here only when the user clicks Download offline.
+const LIBRARY_CACHE = 'shruti-downloads';
 const PRECACHE = [
   './',
   './index.html',
@@ -29,7 +30,6 @@ self.addEventListener('install', (event) => {
           return cache.put(req, res);
         });
       }))
-    ).then(() => precacheLibrary()
     ).then(async () => {
       // Builds before v4 activated right away and had no update prompt.
       // Take over once from those users; later versions wait for the Reload button.
@@ -41,47 +41,6 @@ self.addEventListener('install', (event) => {
 self.addEventListener('message', (event) => {
   if (event.data && event.data.type === 'SKIP_WAITING') self.skipWaiting();
 });
-
-// Always-offline library texts (Valmiki Ramayana, Mahabharata) are stored as one
-// bundle each in the persistent LIBRARY_CACHE. Only missing bundles are fetched.
-async function precacheLibrary() {
-  const versionCache = await caches.open(VERSION);
-  const catRes = await versionCache.match('./data/catalog.json');
-  if (!catRes) return;
-  const catalog = await catRes.json();
-  const urls = ((catalog && catalog.texts) || [])
-    .filter((t) => t && t.bundle)
-    .map((t) => new URL('./' + t.bundle, self.registration.scope).href);
-  if (!urls.length) return;
-  const libCache = await caches.open(LIBRARY_CACHE);
-  const wanted = new Set(urls);
-  const old = await libCache.keys();
-  await Promise.all(old.map((req) => (wanted.has(req.url) ? null : libCache.delete(req))));
-  const missing = [];
-  for (const url of urls) {
-    if (!(await libCache.match(url))) missing.push(url);
-  }
-  let next = 0;
-  async function worker() {
-    while (next < missing.length) {
-      const url = missing[next++];
-      let lastErr = null;
-      for (let attempt = 0; attempt < 3; attempt++) {
-        try {
-          const res = await fetch(new Request(url, { cache: 'reload' }));
-          if (!res || !res.ok) throw new Error('HTTP ' + (res && res.status));
-          await libCache.put(url, res);
-          lastErr = null;
-          break;
-        } catch (err) {
-          lastErr = err;
-        }
-      }
-      if (lastErr) throw lastErr;
-    }
-  }
-  await Promise.all([worker(), worker(), worker(), worker()]);
-}
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
@@ -113,7 +72,9 @@ self.addEventListener('fetch', (event) => {
       const library = isLibraryFile(url);
       let cached;
       if (library) {
-        cached = await (await caches.open(LIBRARY_CACHE)).match(req);
+        if (await caches.has(LIBRARY_CACHE)) {
+          cached = await (await caches.open(LIBRARY_CACHE)).match(req);
+        }
       } else {
         cached = await cache.match(req, { ignoreSearch: true });
       }
@@ -123,16 +84,13 @@ self.addEventListener('fetch', (event) => {
       }
       if (cached) return cached;
       try {
-        // Unsaved section files skip the browser HTTP cache, so only saved copies work offline.
-        const res = await fetch(section ? new Request(req, { cache: 'no-store' }) : req);
-        if (res && res.ok) {
-          if (library) {
-            const libCache = await caches.open(LIBRARY_CACHE);
-            libCache.put(req, res.clone());
-          } else if (!section) {
-            // Section files are stored only by the reader's Save offline button, in OFFLINE_CACHE.
-            cache.put(req, res.clone());
-          }
+        // Section and library files skip the browser HTTP cache, so only
+        // copies the user saved or downloaded work offline.
+        const res = await fetch(section || library ? new Request(req, { cache: 'no-store' }) : req);
+        if (res && res.ok && !section && !library) {
+          // Section files are stored by Save offline in OFFLINE_CACHE.
+          // Library bundles are stored by Download offline in LIBRARY_CACHE.
+          cache.put(req, res.clone());
         }
         return res;
       } catch (err) {

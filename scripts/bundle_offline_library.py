@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Bundle the always-offline library texts into data/library/.
+"""Bundle the optional-offline library texts into data/library/.
 
 Valmiki Ramayana (7 kandas) and the Mahabharata (18 parvas) are core library
 texts, like the Bhagavad Gita and the Upanishads. Each text is stored as one
 JSON file under data/library/, named with a short content hash. The app loads
-one file when the text is opened, and the service worker keeps all of them in
-the persistent Shruti library cache for offline use.
+one file when the text is opened. The reader stores it in the persistent
+shruti-downloads cache only when the user clicks Download offline.
 
 The script removes the per-section files of these texts under data/texts/,
 adds "bundle" to their catalog entries, and removes the old "file" fields from

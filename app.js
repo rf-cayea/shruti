@@ -277,13 +277,15 @@
   /* ---------- offline sections ---------- */
 
   var OFFLINE_CACHE = 'shruti-offline';
+  var LIBRARY_CACHE = 'shruti-downloads';
 
   function offlineSupported() {
     return !!window.caches && !!navigator.serviceWorker && window.isSecureContext !== false;
   }
 
-  // Relative file URL of a section. Library texts (Gita, Upanishads, Ramayana, Mahabharata)
-  // are always offline, so they have no per-section save control and return null.
+  // Relative file URL of a section. Embedded library texts (Gita, Upanishads) are
+  // always offline. Bundled texts (Ramayana, Mahabharata) use one Download offline
+  // button for the whole text, and other texts use Save offline per section.
   function sectionFileRel(text, section) {
     if (!section) return null;
     if (text && text.bundle) return null;
@@ -306,6 +308,63 @@
         return out;
       });
     }).catch(function () { return {}; });
+  }
+
+  function downloadedBundlePaths() {
+    if (!offlineSupported()) return Promise.resolve({});
+    return caches.has(LIBRARY_CACHE).then(function (has) {
+      if (!has) return {};
+      return caches.open(LIBRARY_CACHE).then(function (cache) { return cache.keys(); }).then(function (reqs) {
+        var out = {};
+        reqs.forEach(function (r) { try { out[new URL(r.url).pathname] = 1; } catch (e) { /* skip */ } });
+        return out;
+      });
+    }).catch(function () { return {}; });
+  }
+
+  function setBundleOfflineButton(btn, saved) {
+    btn.classList.toggle('is-on', saved);
+    btn.setAttribute('aria-pressed', saved ? 'true' : 'false');
+    btn.innerHTML = saved ? '&#10003; Downloaded' : 'Download offline';
+    btn.title = saved ? 'Remove the offline download of this text' : 'Download this text to read without a connection';
+    btn.setAttribute('aria-label', saved ? 'Downloaded. Remove the offline download of this text.' : 'Download this text for offline reading.');
+  }
+
+  async function toggleBundleOffline(btn) {
+    if (!btn || btn.dataset.busy === '1') return;
+    var text = getText(btn.dataset.text);
+    if (!text || !text.bundle || !offlineSupported()) return;
+    var saved = btn.getAttribute('aria-pressed') === 'true';
+    var msg = btn.parentNode ? btn.parentNode.querySelector('.offline-msg') : null;
+    var abs = new URL(text.bundle, location.href).href;
+    btn.dataset.busy = '1';
+    btn.disabled = true;
+    if (msg) { msg.textContent = ''; msg.classList.remove('is-error'); clearTimeout(msg._t); }
+    try {
+      if (saved) {
+        var cache = await caches.open(LIBRARY_CACHE);
+        await cache.delete(abs);
+        var left = await cache.match(abs, { ignoreSearch: true });
+        if (left) throw new Error('Could not remove the offline download');
+        setBundleOfflineButton(btn, false);
+        showOfflineMsg(msg, 'Offline download removed.');
+      } else {
+        btn.innerHTML = 'Downloading&hellip;';
+        var res = await fetch(new Request(text.bundle, { cache: 'no-store' }));
+        if (!res || !res.ok) throw new Error('HTTP ' + (res && res.status));
+        var cache2 = await caches.open(LIBRARY_CACHE);
+        await cache2.put(abs, res);
+        var kept = await cache2.match(abs, { ignoreSearch: true });
+        if (!kept) throw new Error('Could not store the offline download');
+        setBundleOfflineButton(btn, true);
+        showOfflineMsg(msg, 'Downloaded for offline reading.');
+      }
+    } catch (e) {
+      setBundleOfflineButton(btn, saved);
+      showOfflineMsg(msg, saved ? 'Could not remove the offline download.' : 'Could not download. Check your connection.', true);
+    }
+    delete btn.dataset.busy;
+    btn.disabled = false;
   }
 
   function setOfflineButton(btn, saved) {
@@ -1023,9 +1082,12 @@
     }
     var si = text.sections.indexOf(section);
     var savedPaths = await savedSectionPaths();
+    var bundlePaths = await downloadedBundlePaths();
     if (seq !== renderSeq) return;
     var currentRel = sectionFileRel(text, section);
     var currentSaved = currentRel ? !!savedPaths[sectionPath(currentRel)] : false;
+    var bundleRel = text.bundle || null;
+    var bundleSaved = bundleRel ? !!bundlePaths[new URL(bundleRel, location.href).pathname] : false;
 
     marks.lastRead = { textId: text.id, sectionId: section.id, at: route.at || null };
     saveMarks();
@@ -1069,7 +1131,14 @@
       tools += '</div>';
     }
     if (offlineSupported()) {
-      if (currentRel) {
+      if (bundleRel) {
+        tools += '<div class="offline-ctl">' +
+          '<button type="button" class="offline-btn' + (bundleSaved ? ' is-on' : '') + '" data-action="toggle-bundle-offline" data-text="' + attr(text.id) + '" aria-pressed="' + (bundleSaved ? 'true' : 'false') + '"' +
+          ' aria-label="' + (bundleSaved ? 'Downloaded. Remove the offline download of this text.' : 'Download this text for offline reading.') + '"' +
+          ' title="' + (bundleSaved ? 'Remove the offline download of this text' : 'Download this text to read without a connection') + '">' +
+          (bundleSaved ? '&#10003; Downloaded' : 'Download offline') + '</button>' +
+          '<span class="offline-msg" role="status" aria-live="polite"></span></div>';
+      } else if (currentRel) {
         tools += '<div class="offline-ctl">' +
           '<button type="button" class="offline-btn' + (currentSaved ? ' is-on' : '') + '" data-action="toggle-offline" data-text="' + attr(text.id) + '" data-section="' + attr(section.id) + '" aria-pressed="' + (currentSaved ? 'true' : 'false') + '"' +
           ' aria-label="' + (currentSaved ? 'Saved offline. Remove the offline copy of this section.' : 'Save this section for offline reading.') + '"' +
@@ -2222,6 +2291,8 @@
       requestAnimationFrame(function () { window.scrollTo(0, y); });
     } else if (action === 'toggle-offline') {
       toggleOfflineSection(el);
+    } else if (action === 'toggle-bundle-offline') {
+      toggleBundleOffline(el);
     } else if (action === 'mark-passage') {
       handleMarkPassage(key, el.dataset.color);
     } else if (action === 'compose-note') {

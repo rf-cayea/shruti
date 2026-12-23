@@ -17,7 +17,7 @@ Shruti is a progressive web app (PWA) for reading and studying Hindu scriptures.
 - **Encyclopedia** with 101 Wikipedia topic articles, and the Encyclopedia of Hinduism (A–Z, loaded on demand).
 - **Sanskrit lexicon** with 98 terms, meanings, and links to Gita verses.
 - **Study tools**: highlights in four colours, notes, bookmarks, verse and passage selection, share, search and filters on notes and bookmarks, and saved reading position.
-- **Offline use**: app shell, encyclopedia, and visited search data are cached by a service worker. The offline library (Bhagavad Gita, twelve Upanishads, Valmiki Ramayana, and Mahabharata) is always available offline. For Srimad Bhagavatam, Ramcharitmanas, and the Vedas, use **Save offline** in the reader to keep a section on the device.
+- **Offline use**: app shell, encyclopedia, and visited search data are cached by a service worker. The Bhagavad Gita and twelve Upanishads are always available offline. Downloads are optional: use **Download offline** for Valmiki Ramayana or the Mahabharata, and **Save offline** for a section of Srimad Bhagavatam, Ramcharitmanas, or the Vedas.
 - **Mobile layout**: the layout fits phone screens, touch controls are larger on small screens, long Sanskrit words wrap, and inputs use 16px text so mobile browsers do not zoom on focus.
 - **Update prompt**: when a new service worker is ready, a small bar shows a Reload button.
 
@@ -70,7 +70,7 @@ All scripts use only the Python 3 standard library. Run them from the repository
 | `python3 scripts/build_library.py` | Builds `data/library.json` (Gita and Upanishads). | Network |
 | `python3 scripts/build_reference.py` | Builds `data/encyclopedia.json` and `data/lexicon.json`. | Network |
 | `python3 scripts/build_unified_library.py` | Builds `data/catalog.json`, `data/texts/`, `data/eoh.json`, `data/eoh-links.json`, and runs `bundle_offline_library.py`. | Sibling clones: `DharmicData`, `srimad-bhagavatam.github.io`, `eoh-mvc`, `hindu-scripture-app` in the parent folder; Node.js if DharmicData web data is missing |
-| `python3 scripts/bundle_offline_library.py` | Bundles Valmiki Ramayana (7 kandas) and Mahabharata (18 parvas) into `data/library/` as always-offline texts, and removes their per-section files. | None |
+| `python3 scripts/bundle_offline_library.py` | Bundles Valmiki Ramayana (7 kandas) and Mahabharata (18 parvas) into `data/library/` for optional offline download, and removes their per-section files. | None |
 | `python3 scripts/build_search_index.py` | Builds `data/search/` from `library.json` and `data/texts/`. | None |
 | `python3 scripts/stamp_sw.py` | Writes the content-hash version into `sw.js`. `--check` exits 1 if it is out of date. | None |
 | `python3 scripts/make_icons.py` | Rebuilds the icons. | None |
@@ -120,7 +120,15 @@ The check fails when `sw.js` does not match the tracked app files and data. To f
 
 ## Offline library and sections
 
-The Bhagavad Gita, the twelve Upanishads, Valmiki Ramayana, and the Mahabharata always work offline. The Gita and Upanishads are inside `data/library.json`. Valmiki Ramayana and the Mahabharata are stored as one bundle per text in `data/library/`. The service worker caches these bundles in the `shruti-library` cache and downloads only bundles that are missing or changed. In the reader, these texts show **✓ Available offline**.
+The Bhagavad Gita and the twelve Upanishads always work offline. They are inside `data/library.json`.
+
+Valmiki Ramayana and the Mahabharata are stored as one bundle per text in `data/library/`. The app does not download them automatically.
+
+- In the reader, click **Download offline** to store the current text on the device. The button changes to **✓ Downloaded**.
+- Click **✓ Downloaded** to remove the bundle from the device.
+- Downloaded bundles are stored in a separate cache (`shruti-downloads`). The service worker keeps that cache across app updates, so downloads stay offline until you remove them.
+- Texts you read online without downloading are not kept for offline use.
+- When this version first updates, it removes the old `shruti-library` cache that earlier versions downloaded automatically.
 
 Other scriptures (Srimad Bhagavatam, Ramcharitmanas, and the Vedas) load one section at a time.
 
