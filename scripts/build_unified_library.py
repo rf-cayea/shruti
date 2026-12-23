@@ -17,7 +17,8 @@ Outputs (all under shruti/data):
   catalog.json                shelves + metadata + section list for new texts
   texts/<textId>/<section>.json  passages for one section (lazy loaded by the app)
   library/<textId>.<hash>.json   optional offline download bundles for Valmiki
-                              Ramayana and Mahabharata (bundle_offline_library.py)
+                              Ramayana, Ramcharitmanas, and Mahabharata
+                              (bundle_offline_library.py)
   eoh.json                    Encyclopedia of Hinduism entries (A-Z, loaded on demand)
   eoh-links.json              lexicon term id -> Encyclopedia of Hinduism entry
 
@@ -613,8 +614,8 @@ def main():
 
     catalog = {"shelves": SHELVES, "texts": CATALOG_TEXTS}
     write_json(DATA / "catalog.json", catalog)
-    # Valmiki Ramayana and Mahabharata are bundled for optional offline download:
-    # store each text in data/library/ and drop its per-section files.
+    # Valmiki Ramayana, Ramcharitmanas, and Mahabharata are bundled for optional
+    # offline download: store each text in data/library/ and drop its per-section files.
     import bundle_offline_library
     bundle_offline_library.main()
     build_eoh()

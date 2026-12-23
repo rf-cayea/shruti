@@ -208,7 +208,7 @@
     });
   }
 
-  // Load a bundled library text (Valmiki Ramayana, Mahabharata), then add all its sections to the index.
+  // Load a bundled library text (Valmiki Ramayana, Ramcharitmanas, Mahabharata), then add all its sections to the index.
   function ensureBundle(text) {
     if (text._bundleLoad) return text._bundleLoad;
     text._bundleLoad = fetch(text.bundle).then(function (r) {
@@ -284,7 +284,7 @@
   }
 
   // Relative file URL of a section. Embedded library texts (Gita, Upanishads) are
-  // always offline. Bundled texts (Ramayana, Mahabharata) use one Download offline
+  // always offline. Bundled texts (Ramayana, Ramcharitmanas, Mahabharata) use one Download offline
   // button for the whole text, and other texts use Save offline per section.
   function sectionFileRel(text, section) {
     if (!section) return null;

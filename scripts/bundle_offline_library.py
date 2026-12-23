@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Bundle the optional-offline library texts into data/library/.
 
-Valmiki Ramayana (7 kandas) and the Mahabharata (18 parvas) are core library
-texts, like the Bhagavad Gita and the Upanishads. Each text is stored as one
-JSON file under data/library/, named with a short content hash. The app loads
+Valmiki Ramayana (7 kandas), Ramcharitmanas, and the Mahabharata (18 parvas) are
+core library texts, like the Bhagavad Gita and the Upanishads. Each text is
+stored as one JSON file under data/library/, named with a short content hash. The app loads
 one file when the text is opened. The reader stores it in the persistent
 shruti-downloads cache only when the user clicks Download offline.
 
@@ -25,10 +25,13 @@ LIBRARY_DIR = DATA / "library"
 
 
 def is_library_text(text):
-    """True for Valmiki Ramayana and Mahabharata texts (not Ramcharitmanas)."""
-    if text.get("id", "").startswith("mahabharata-"):
+    """True for Valmiki Ramayana, Ramcharitmanas, and Mahabharata texts."""
+    tid = text.get("id", "")
+    if tid == "ramcharitmanas":
         return True
-    return text.get("id", "").startswith("ramayana-")
+    if tid.startswith("mahabharata-"):
+        return True
+    return tid.startswith("ramayana-")
 
 
 def write_catalog(catalog):

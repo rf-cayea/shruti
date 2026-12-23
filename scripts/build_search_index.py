@@ -7,7 +7,7 @@ Writes one compact shard per text to data/search/<textId>.json. Each shard holds
   terms:    folded word -> base64 delta-varint list of doc indexes
 
 Text comes from library.json (Gita, Upanishads), data/library/ bundles (Valmiki
-Ramayana, Mahabharata), and data/texts/ (the other catalog texts).
+Ramayana, Ramcharitmanas, Mahabharata), and data/texts/ (the other catalog texts).
 Only non-heading passages with an id are indexed, using the translation text
 plus the transliteration. Folding and stop words must match app.js.
 
