@@ -1225,6 +1225,25 @@ mark.hl:hover { filter: brightness(0.95); }
 
 .notes-controls { display: flex; flex-direction: column; gap: 12px; margin: 22px 0 12px; }
 
+.backup-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  margin: 18px 0 0;
+  padding: 13px 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: rgba(255, 250, 240, 0.7);
+}
+
+.backup-text { flex: 1 1 260px; min-width: 0; }
+.backup-title { margin: 0 0 2px; font-family: var(--serif); font-size: 1.04rem; font-weight: 700; }
+.backup-desc { margin: 0; color: var(--muted); font-size: 0.84rem; line-height: 1.55; }
+.backup-actions { display: flex; flex: none; gap: 8px; }
+.backup-file { display: none; }
+
 .search-wrap { position: relative; }
 
 .search-icon {
@@ -2155,6 +2174,9 @@ mark.hl:hover { filter: brightness(0.95); }
   .entry { padding: 12px 13px 10px; }
   .entry-foot { flex-wrap: wrap; gap: 6px 10px; }
   .notes-controls { gap: 10px; }
+  .backup-bar { padding: 12px 13px; }
+  .backup-actions { flex: 1 1 100%; }
+  .backup-actions .btn { flex: 1 1 0; justify-content: center; }
   .toast { top: 56px; }
   #noteSearch, #bookmarkSearch, .ref-search, .composer-input, .field select, .search-wrap input { font-size: 16px; }
   .result-ref { min-width: 0; overflow-wrap: anywhere; }

@@ -225,6 +225,191 @@
     toastTimer = setTimeout(function () { el.hidden = true; }, 2600);
   }
 
+  /* ---------- backup and restore ---------- */
+
+  var BACKUP_APP = 'shruti';
+  var BACKUP_VERSION = 1;
+
+  function backupBarHTML() {
+    return '<div class="backup-bar">' +
+      '<div class="backup-text"><p class="backup-title">Back up your study data</p>' +
+      '<p class="backup-desc">Save your highlights, notes, bookmarks, and settings to one file. Import a backup file to merge it into this device.</p></div>' +
+      '<div class="backup-actions">' +
+      '<button type="button" class="btn btn-ghost" data-action="export-data">Export</button>' +
+      '<button type="button" class="btn btn-ghost" data-action="import-data">Import</button>' +
+      '<input type="file" id="importFile" class="backup-file" accept=".json,application/json" tabindex="-1" aria-hidden="true" hidden>' +
+      '</div></div>';
+  }
+
+  function exportData() {
+    try {
+      var payload = {
+        app: BACKUP_APP,
+        version: BACKUP_VERSION,
+        exportedAt: new Date().toISOString(),
+        data: {
+          highlights: marks.highlights,
+          notes: marks.notes,
+          bookmarks: marks.bookmarks,
+          prefs: marks.prefs,
+          lastRead: marks.lastRead
+        }
+      };
+      var blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url;
+      a.download = 'shruti-backup-' + new Date().toISOString().slice(0, 10) + '.json';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+      showToast('Backup file saved. Check your Downloads folder.');
+    } catch (e) {
+      showToast('Could not export your data.', true);
+    }
+  }
+
+  function backupTs(ts) {
+    return typeof ts === 'number' && isFinite(ts) && ts > 0 ? ts : Date.now();
+  }
+
+  function backupKeyOk(key) {
+    if (typeof key !== 'string') return false;
+    var parts = key.split('::');
+    return parts.length === 3 && !!parts[0] && !!textById[parts[0]];
+  }
+
+  // Merge imported data into the saved data. Existing items stay, and duplicates are skipped.
+  function mergeBackupData(data) {
+    var added = { highlights: 0, notes: 0, bookmarks: 0 };
+    var hasMap = function (v) { return v && typeof v === 'object' && !Array.isArray(v); };
+
+    var inHighlights = hasMap(data.highlights) ? data.highlights : {};
+    Object.keys(inHighlights).forEach(function (key) {
+      if (!backupKeyOk(key) || !Array.isArray(inHighlights[key])) return;
+      var ranges = (marks.highlights[key] || []).slice();
+      inHighlights[key].forEach(function (r) {
+        if (!r || typeof r !== 'object') return;
+        var start = Math.floor(Number(r.start));
+        var end = Math.floor(Number(r.end));
+        if (!isFinite(start) || !isFinite(end) || start < 0 || end <= start) return;
+        var color = COLORS.some(function (c) { return c.id === r.color; }) ? r.color : null;
+        if (!color) return;
+        var overlap = ranges.some(function (x) { return x.start < end && x.end > start; });
+        if (overlap) return;
+        ranges.push({
+          start: start,
+          end: end,
+          color: color,
+          text: typeof r.text === 'string' ? r.text : '',
+          createdAt: backupTs(r.createdAt)
+        });
+        added.highlights++;
+      });
+      if (ranges.length) {
+        ranges.sort(function (a, b) { return a.start - b.start; });
+        marks.highlights[key] = ranges;
+      }
+    });
+
+    var inNotes = hasMap(data.notes) ? data.notes : {};
+    Object.keys(inNotes).forEach(function (key) {
+      if (!backupKeyOk(key) || !Array.isArray(inNotes[key])) return;
+      var list = (marks.notes[key] || []).slice();
+      var ids = {};
+      list.forEach(function (n) { ids[n.id] = 1; });
+      inNotes[key].forEach(function (n) {
+        if (!n || typeof n !== 'object' || typeof n.text !== 'string' || !n.text.trim()) return;
+        var id = typeof n.id === 'string' && n.id ? n.id : 'n' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+        if (ids[id]) return;
+        ids[id] = 1;
+        list.push({
+          id: id,
+          text: n.text,
+          quote: typeof n.quote === 'string' && n.quote ? n.quote : null,
+          createdAt: backupTs(n.createdAt)
+        });
+        added.notes++;
+      });
+      if (list.length) marks.notes[key] = list;
+    });
+
+    var inBookmarks = hasMap(data.bookmarks) ? data.bookmarks : {};
+    Object.keys(inBookmarks).forEach(function (key) {
+      if (!backupKeyOk(key) || marks.bookmarks[key]) return;
+      marks.bookmarks[key] = { createdAt: backupTs(inBookmarks[key] && inBookmarks[key].createdAt) };
+      added.bookmarks++;
+    });
+
+    if (hasMap(data.prefs)) {
+      ['sanskrit', 'translit', 'alt'].forEach(function (k) {
+        if (typeof data.prefs[k] === 'boolean') marks.prefs[k] = data.prefs[k];
+      });
+      if (FONTS.some(function (f) { return f.id === data.prefs.font; })) marks.prefs.font = data.prefs.font;
+      var size = Number(data.prefs.textSize);
+      if (TEXT_SIZES.indexOf(size) !== -1) marks.prefs.textSize = size;
+    }
+
+    var lr = data.lastRead;
+    if (!marks.lastRead && lr && typeof lr === 'object' && typeof lr.textId === 'string' && textById[lr.textId]) {
+      marks.lastRead = {
+        textId: lr.textId,
+        sectionId: typeof lr.sectionId === 'string' ? lr.sectionId : '',
+        at: typeof lr.at === 'string' ? lr.at : null
+      };
+    }
+
+    return added;
+  }
+
+  function mergeMessage(added) {
+    var parts = [];
+    if (added.highlights) parts.push(added.highlights + (added.highlights === 1 ? ' highlight' : ' highlights'));
+    if (added.notes) parts.push(added.notes + (added.notes === 1 ? ' note' : ' notes'));
+    if (added.bookmarks) parts.push(added.bookmarks + (added.bookmarks === 1 ? ' bookmark' : ' bookmarks'));
+    if (!parts.length) return 'No new items. Your data already has them.';
+    if (parts.length > 1) parts[parts.length - 1] = 'and ' + parts[parts.length - 1];
+    return 'Imported ' + parts.join(parts.length > 2 ? ', ' : ' ') + '.';
+  }
+
+  function importDataFile(file) {
+    if (!file) return;
+    if (file.size > 20 * 1024 * 1024) {
+      showToast('That file is too large to be a Shruti backup.', true);
+      return;
+    }
+    var reader = new FileReader();
+    reader.onload = function () {
+      var root;
+      try { root = JSON.parse(String(reader.result || '')); }
+      catch (e) { showToast('This file is not a Shruti backup.', true); return; }
+      if (!root || typeof root !== 'object' || root.app !== BACKUP_APP || !root.data || typeof root.data !== 'object') {
+        showToast('This file is not a Shruti backup.', true);
+        return;
+      }
+      if (root.version !== BACKUP_VERSION) {
+        showToast(typeof root.version === 'number' && root.version > BACKUP_VERSION
+          ? 'This backup was made by a newer version of Shruti.'
+          : 'This file is not a Shruti backup.', true);
+        return;
+      }
+      var d = root.data;
+      if (!d.highlights && !d.notes && !d.bookmarks) {
+        showToast('This file is not a Shruti backup.', true);
+        return;
+      }
+      var added = mergeBackupData(d);
+      saveMarks();
+      applyReadingFont();
+      applyTextSize();
+      renderRoute();
+      showToast(mergeMessage(added));
+    };
+    reader.onerror = function () { showToast('Could not read that file.', true); };
+    reader.readAsText(file);
+  }
+
   /* ---------- data index ---------- */
 
   function indexSection(t, s, si) {
@@ -1865,6 +2050,7 @@
     var html = '<section class="notes-view bookmarks-view">' +
       '<header class="notes-head"><h1>Your bookmarks</h1>' +
       '<p class="notes-sub">Verses and passages you saved for later. Open one to read it in context, or share it.</p></header>' +
+      backupBarHTML() +
       '<div class="notes-controls">' +
       '<div class="search-wrap"><span class="search-icon" aria-hidden="true">' + SEARCH_ICON + '</span>' +
       '<input type="search" id="bookmarkSearch" placeholder="Search bookmarks&hellip;" value="" aria-label="Search bookmarks" autocomplete="off"></div>' +
@@ -1894,6 +2080,7 @@
     var html = '<section class="notes-view">' +
       '<header class="notes-head"><h1>Your study notebook</h1>' +
       '<p class="notes-sub">Every highlight and note you make is listed here. Search the words you wrote or marked, and filter by scripture or color.</p></header>' +
+      backupBarHTML() +
       '<div class="notes-controls">' +
       '<div class="search-wrap"><span class="search-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg></span>' +
       '<input type="search" id="noteSearch" placeholder="Search notes, highlights, and verses&hellip;" value="" aria-label="Search notes and highlights" autocomplete="off"></div>' +
@@ -2352,6 +2539,11 @@
 
     if (action === 'toggle-sidebar') {
       if (ui.sidebarOpen) closeSidebar(); else openSidebar();
+    } else if (action === 'export-data') {
+      exportData();
+    } else if (action === 'import-data') {
+      var importInput = document.getElementById('importFile');
+      if (importInput) importInput.click();
     } else if (action === 'toggle-pref') {
       var pref = el.dataset.pref;
       marks.prefs[pref] = !marks.prefs[pref];
@@ -2536,7 +2728,11 @@
 
   function onViewChange(e) {
     if (!e.target) return;
-    if (e.target.id === 'filterText') {
+    if (e.target.id === 'importFile') {
+      var file = e.target.files && e.target.files[0];
+      if (file) importDataFile(file);
+      e.target.value = '';
+    } else if (e.target.id === 'filterText') {
       ui.notesFilter.textId = e.target.value;
       updateNotesResults();
     } else if (e.target.id === 'filterBookmarkText') {
