@@ -70,6 +70,7 @@
   --hl-pink: #f7c5d6;
   --hl-red: #ffb5b0;
   --reading-font: "Lora", var(--dev), Georgia, serif;
+  --text-scale: 1;
 }
 
 :root[data-reading-font="lora"] { --reading-font: "Lora", var(--dev), Georgia, serif; }
@@ -616,6 +617,14 @@ button { cursor: pointer; }
   color: #fff7ea;
 }
 
+.reading-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  min-width: 0;
+}
+
 .font-field {
   display: inline-flex;
   flex-wrap: wrap;
@@ -638,6 +647,38 @@ button { cursor: pointer; }
 
 .font-field select:hover { border-color: var(--saffron); color: var(--saffron-deep); }
 
+.size-field {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+}
+
+.size-btn {
+  min-width: 34px;
+  padding: 5px 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--surface);
+  font-size: 0.82rem;
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--ink-soft);
+}
+
+.size-btn:hover:not(:disabled) { border-color: var(--saffron); color: var(--saffron-deep); }
+.size-btn:disabled { opacity: 0.45; cursor: default; }
+
+.size-value {
+  min-width: 42px;
+  text-align: center;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
+}
+
 .section-tools {
   display: flex;
   flex-wrap: wrap;
@@ -647,7 +688,8 @@ button { cursor: pointer; }
 }
 
 .section-tools .prefs,
-.section-tools .font-field { margin: 0; }
+.section-tools .font-field,
+.section-tools .size-field { margin: 0; }
 
 .offline-ctl {
   display: flex;
@@ -725,7 +767,7 @@ button { cursor: pointer; }
 
 .passage-text {
   font-family: var(--reading-font);
-  font-size: 1.17rem;
+  font-size: calc(1.17rem * var(--text-scale));
   line-height: 1.78;
   color: var(--ink);
   white-space: pre-line;
@@ -761,8 +803,8 @@ mark.hl:hover { filter: brightness(0.95); }
   border-radius: 0 10px 10px 0;
   background: rgba(255, 250, 238, 0.75);
   font-family: var(--dev);
-  font-size: 1.22rem;
-  line-height: 1.95;
+  font-size: calc(1.22rem * var(--text-scale));
+  line-height: 1.6;
   color: var(--maroon);
   overflow-wrap: anywhere;
 }
@@ -772,7 +814,7 @@ mark.hl:hover { filter: brightness(0.95); }
   padding-left: 14px;
   font-family: var(--serif);
   font-style: italic;
-  font-size: 0.97rem;
+  font-size: calc(0.97rem * var(--text-scale));
   line-height: 1.65;
   color: var(--ink-soft);
   white-space: pre-line;
@@ -784,7 +826,7 @@ mark.hl:hover { filter: brightness(0.95); }
   padding-top: 9px;
   border-top: 1px dotted var(--line-strong);
   font-family: var(--reading-font);
-  font-size: 1rem;
+  font-size: calc(1rem * var(--text-scale));
   line-height: 1.7;
   color: var(--ink-soft);
   overflow-wrap: anywhere;
@@ -1430,7 +1472,7 @@ mark.hl:hover { filter: brightness(0.95); }
   .card-grid { grid-template-columns: 1fr; }
   .text-card { padding: 18px 18px 15px; }
   .passage { margin: 0 -8px; padding: 16px 8px 12px; }
-  .passage-text { font-size: 1.1rem; line-height: 1.72; }
+  .passage-text { font-size: calc(1.1rem * var(--text-scale)); line-height: 1.72; }
   .field select { min-width: 0; width: 100%; }
   .field { flex: 1 1 160px; }
   .section-nav { flex-direction: column; }
@@ -1837,7 +1879,7 @@ mark.hl:hover { filter: brightness(0.95); }
 .passage-text[lang="sa"],
 .passage-text[lang="hi"] {
   font-family: var(--dev);
-  font-size: 1.16rem;
+  font-size: calc(1.16rem * var(--text-scale));
   line-height: 1.95;
 }
 
@@ -2124,7 +2166,10 @@ mark.hl:hover { filter: brightness(0.95); }
   .topnav a { min-height: 36px; }
   .contents-btn { min-height: 40px; padding: 9px 16px; }
   .pref-btn, .offline-btn, .offline-chip { min-height: 38px; padding: 8px 14px; font-size: 0.82rem; }
+  .reading-controls { gap: 8px 6px; }
   .font-field select { min-height: 38px; padding: 5px 10px; font-size: 16px; }
+  .size-btn { min-width: 36px; min-height: 38px; padding: 7px 6px; font-size: 0.92rem; }
+  .size-value { min-width: 34px; font-size: 0.82rem; }
   .action-btn { min-height: 36px; padding: 7px 13px; font-size: 0.82rem; }
   .dot { width: 26px; height: 26px; }
   .swatches { gap: 8px; }

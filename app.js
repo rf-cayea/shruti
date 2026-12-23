@@ -20,6 +20,7 @@
     { id: 'open-sans', label: 'Open Sans' },
     { id: 'inter', label: 'Inter' }
   ];
+  var TEXT_SIZES = [85, 100, 115, 130, 145];
 
   var library = null;
   var encyclopedia = null;
@@ -122,7 +123,7 @@
       highlights: {},
       notes: {},
       bookmarks: {},
-      prefs: { sanskrit: true, translit: false, alt: false, font: 'lora' },
+      prefs: { sanskrit: true, translit: false, alt: false, font: 'lora', textSize: 100 },
       lastRead: null
     };
   }
@@ -139,6 +140,8 @@
         base.bookmarks = data.bookmarks && typeof data.bookmarks === 'object' ? data.bookmarks : {};
         base.prefs = Object.assign(base.prefs, data.prefs || {});
         if (!FONTS.some(function (f) { return f.id === base.prefs.font; })) base.prefs.font = FONTS[0].id;
+        var storedSize = Number(base.prefs.textSize);
+        base.prefs.textSize = TEXT_SIZES.indexOf(storedSize) !== -1 ? storedSize : 100;
         base.lastRead = data.lastRead || null;
       }
     } catch (e) { /* storage blocked or corrupt: start fresh */ }
@@ -153,6 +156,39 @@
     var font = marks && marks.prefs && marks.prefs.font;
     if (!FONTS.some(function (f) { return f.id === font; })) font = FONTS[0].id;
     document.documentElement.setAttribute('data-reading-font', font);
+  }
+
+  function currentTextSize() {
+    var size = Number(marks && marks.prefs && marks.prefs.textSize);
+    return TEXT_SIZES.indexOf(size) !== -1 ? size : 100;
+  }
+
+  function applyTextSize() {
+    var size = currentTextSize();
+    document.documentElement.style.setProperty('--text-scale', String(size / 100));
+    document.documentElement.setAttribute('data-text-size', String(size));
+  }
+
+  function updateTextSizeUI() {
+    var size = currentTextSize();
+    var idx = TEXT_SIZES.indexOf(size);
+    var value = document.getElementById('textSizeValue');
+    if (value) value.textContent = size + '%';
+    var smaller = view.querySelector('[data-action="text-smaller"]');
+    var larger = view.querySelector('[data-action="text-larger"]');
+    if (smaller) smaller.disabled = idx <= 0;
+    if (larger) larger.disabled = idx >= TEXT_SIZES.length - 1;
+  }
+
+  function adjustTextSize(direction) {
+    if (!marks || !marks.prefs) return;
+    var idx = TEXT_SIZES.indexOf(currentTextSize());
+    var next = TEXT_SIZES[Math.max(0, Math.min(TEXT_SIZES.length - 1, idx + direction))];
+    if (next === currentTextSize()) return;
+    marks.prefs.textSize = next;
+    saveMarks();
+    applyTextSize();
+    updateTextSizeUI();
   }
 
   function totalMarks() {
@@ -1151,11 +1187,19 @@
       tools += '</div>';
     }
     var currentFont = FONTS.some(function (f) { return f.id === marks.prefs.font; }) ? marks.prefs.font : FONTS[0].id;
-    tools += '<label class="font-field"><span class="prefs-label">Reading font</span>' +
+    var textSize = currentTextSize();
+    var sizeIdx = TEXT_SIZES.indexOf(textSize);
+    tools += '<div class="reading-controls">' +
+      '<label class="font-field"><span class="prefs-label">Font</span>' +
       '<select id="fontSelect" aria-label="Reading font">' +
       FONTS.map(function (f) {
         return '<option value="' + attr(f.id) + '"' + (f.id === currentFont ? ' selected' : '') + '>' + esc(f.label) + '</option>';
-      }).join('') + '</select></label>';
+      }).join('') + '</select></label>' +
+      '<div class="size-field" role="group" aria-label="Text size">' +
+      '<button type="button" class="size-btn" data-action="text-smaller" aria-label="Smaller text" title="Smaller text"' + (sizeIdx <= 0 ? ' disabled' : '') + '>A&minus;</button>' +
+      '<span class="size-value" id="textSizeValue" aria-live="polite">' + textSize + '%</span>' +
+      '<button type="button" class="size-btn" data-action="text-larger" aria-label="Larger text" title="Larger text"' + (sizeIdx >= TEXT_SIZES.length - 1 ? ' disabled' : '') + '>A+</button>' +
+      '</div></div>';
     if (offlineSupported()) {
       if (bundleRel) {
         tools += '<div class="offline-ctl">' +
@@ -2315,6 +2359,10 @@
       var y = window.scrollY;
       renderRoute({ keepScroll: true });
       requestAnimationFrame(function () { window.scrollTo(0, y); });
+    } else if (action === 'text-smaller') {
+      adjustTextSize(-1);
+    } else if (action === 'text-larger') {
+      adjustTextSize(1);
     } else if (action === 'toggle-offline') {
       toggleOfflineSection(el);
     } else if (action === 'toggle-bundle-offline') {
@@ -2612,6 +2660,7 @@
   async function init() {
     marks = loadMarks();
     applyReadingFont();
+    applyTextSize();
     try {
       var res = await Promise.all([
         fetch('data/library.json'),
