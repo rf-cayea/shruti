@@ -270,6 +270,60 @@ button { cursor: pointer; }
 
 .hero-stats strong { color: var(--ink-soft); font-weight: 600; }
 
+.daily-card {
+  max-width: 760px;
+  margin: 8px 0 22px;
+  padding: 20px 24px 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--saffron);
+  border-radius: 16px;
+  box-shadow: var(--shadow-soft);
+}
+
+.daily-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 14px;
+  flex-wrap: wrap;
+}
+
+.daily-kicker {
+  margin: 0;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+  color: var(--saffron-deep);
+}
+
+.daily-date { font-size: 0.78rem; color: var(--muted); }
+
+.daily-text {
+  margin: 12px 0 14px;
+  font-family: var(--serif);
+  font-size: 1.18rem;
+  line-height: 1.65;
+  color: var(--ink);
+}
+
+.daily-text p { margin: 0; }
+
+.daily-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  flex-wrap: wrap;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.daily-ref { font-size: 0.84rem; font-weight: 600; color: var(--ink-soft); }
+
+.daily-open { text-decoration: none; white-space: nowrap; }
+
 .continue-card {
   display: flex;
   align-items: center;
@@ -1490,6 +1544,8 @@ mark.hl:hover { filter: brightness(0.95); }
   .hero { padding: 32px 0 16px; }
   .card-grid { grid-template-columns: 1fr; }
   .text-card { padding: 18px 18px 15px; }
+  .daily-card { margin: 6px 0 18px; padding: 16px 16px 14px; }
+  .daily-text { font-size: 1.08rem; }
   .passage { margin: 0 -8px; padding: 16px 8px 12px; }
   .passage-text { font-size: calc(1.1rem * var(--text-scale)); line-height: 1.72; }
   .field select { min-width: 0; width: 100%; }

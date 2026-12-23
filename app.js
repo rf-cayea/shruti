@@ -1344,6 +1344,64 @@
       '<span class="card-open">Open &rarr;</span></span></a>';
   }
 
+  var DAILY_MIN = 50;
+  var DAILY_MAX = 420;
+
+  function dailyPool() {
+    var pool = [];
+    texts.forEach(function (t) {
+      if ((t.shelf || 'gita-upanishads') !== 'gita-upanishads') return;
+      t.sections.forEach(function (s) {
+        (s.passages || []).forEach(function (p) {
+          if (p.kind === 'heading') return;
+          var plain = (p.text || '').trim();
+          if (plain.length < DAILY_MIN || plain.length > DAILY_MAX) return;
+          pool.push({ text: t, section: s, passage: p, plain: plain });
+        });
+      });
+    });
+    return pool;
+  }
+
+  function dailySeed(date) {
+    var key = date.getFullYear() + '-' + ('0' + (date.getMonth() + 1)).slice(-2) + '-' + ('0' + date.getDate()).slice(-2);
+    var h = 2166136261;
+    for (var i = 0; i < key.length; i++) {
+      h ^= key.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return { key: key, index: h >>> 0 };
+  }
+
+  function dailyRef(t, s, p) {
+    if (t.id === 'bhagavad-gita') return t.title + (p.label ? ' ' + p.label : '');
+    var parts = [t.title];
+    if (s.title && s.title !== t.title) parts.push(s.title);
+    if (p.label) parts.push('verse ' + p.label);
+    return parts.join(' · ');
+  }
+
+  function verseOfDayHTML() {
+    var pool = dailyPool();
+    if (!pool.length) return '';
+    var date = new Date();
+    var seed = dailySeed(date);
+    var entry = pool[seed.index % pool.length];
+    var t = entry.text, s = entry.section, p = entry.passage;
+    var body = entry.plain.replace(/^\d+(?:\.\d+)*\.\s+/, '');
+    var dateText = seed.key;
+    try {
+      dateText = date.toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
+    } catch (e) { /* keep numeric date */ }
+    return '<section class="daily-card" aria-labelledby="dailyTitle">' +
+      '<div class="daily-head"><h2 class="daily-kicker" id="dailyTitle">Verse of the day</h2>' +
+      '<time class="daily-date" datetime="' + seed.key + '">' + esc(dateText) + '</time></div>' +
+      '<blockquote class="daily-text"><p>&ldquo;' + esc(body) + '&rdquo;</p></blockquote>' +
+      '<div class="daily-foot"><span class="daily-ref">' + esc(dailyRef(t, s, p)) + '</span>' +
+      '<a class="btn btn-primary daily-open" href="' + linkRead(t.id, s.id, p.id) + '">Read in context &rarr;</a></div>' +
+      '</section>';
+  }
+
   function renderLibrary() {
     var totalSections = 0, totalPassages = 0;
     texts.forEach(function (t) {
@@ -1373,6 +1431,8 @@
       (lexCount ? '<span><strong>' + lexCount + '</strong> lexicon terms</span>' : '') +
       (n ? '<span><strong>' + n + '</strong> notes &amp; highlights saved</span>' : '') +
       '</div></section>';
+
+    html += verseOfDayHTML();
 
     var lr = marks.lastRead;
     if (lr && textById[lr.textId]) {
