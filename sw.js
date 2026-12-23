@@ -1,5 +1,5 @@
 /* Shruti service worker: keeps the app shell and scripture data available offline. */
-const VERSION = 'shruti-87db27b3838c';
+const VERSION = 'shruti-52a809b8b8cf';
 const OFFLINE_CACHE = 'shruti-offline';
 // Bundled texts are stored here only when the user clicks Download offline.
 const LIBRARY_CACHE = 'shruti-downloads';
@@ -12,6 +12,7 @@ const PRECACHE = [
   './data/library.json',
   './data/encyclopedia.json',
   './data/lexicon.json',
+  './data/dict/index.json',
   './data/catalog.json',
   './data/eoh-links.json',
   './icons/icon-192.png',

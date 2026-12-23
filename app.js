@@ -44,6 +44,12 @@
   var sectionLoads = {};
   var searchShards = {};
   var searchTimer = null;
+  var dictManifest = null;
+  var dictManifestPromise = null;
+  var dictShardCache = {};
+  var dictSearchTimer = null;
+  var dictSearchSeq = 0;
+  var dictLookupSeq = 0;
 
   var SEARCH_ICON = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>';
 
@@ -105,6 +111,32 @@
       .replace(/th/g, 't').replace(/dh/g, 'd').replace(/bh/g, 'b').replace(/ph/g, 'p')
       .replace(/aa/g, 'a').replace(/ee/g, 'i').replace(/oo/g, 'u')
       .replace(/ri/g, 'r').replace(/w/g, 'v');
+  }
+
+  function normDeva(s) {
+    var out = String(s == null ? '' : s);
+    try { out = out.normalize('NFC'); } catch (e) { /* old browser */ }
+    return out.replace(/[\u0951-\u0954\u1cd0-\u1cff\u200c\u200d]/g, '')
+      .replace(/[^\u0900-\u0963\u0971-\u097f]/g, '');
+  }
+
+  function sanskritWordsHTML(s) {
+    var str = String(s == null ? '' : s);
+    var re = /[\u0900-\u0963\u0971-\u097f]+/g;
+    var out = '', pos = 0, m;
+    while ((m = re.exec(str))) {
+      if (m.index > pos) out += esc(str.slice(pos, m.index)).replace(/\n/g, '<br>');
+      var raw = m[0];
+      var n = normDeva(raw);
+      if (n) {
+        out += '<span class="dict-word" role="button" tabindex="0" data-dict="' + attr(n) + '">' + esc(raw) + '</span>';
+      } else {
+        out += esc(raw);
+      }
+      pos = m.index + raw.length;
+    }
+    if (pos < str.length) out += esc(str.slice(pos)).replace(/\n/g, '<br>');
+    return out;
   }
 
   function teaser(text, n) {
@@ -1794,7 +1826,7 @@
     if (p.label) html += '<div class="passage-label">' + labelPrefix + ' ' + esc(p.label) + '</div>';
     html += '<div class="passage-text"' + mainLang + '>' + highlightHTML(p.text, ranges) + '</div>';
     if (marks.prefs.sanskrit && p.sanskrit) {
-      html += '<div class="passage-sanskrit" lang="sa">' + esc(p.sanskrit).replace(/\n/g, '<br>') + '</div>';
+      html += '<div class="passage-sanskrit" lang="sa">' + sanskritWordsHTML(p.sanskrit) + '</div>';
     }
     if (marks.prefs.translit && p.transliteration) {
       html += '<div class="passage-translit">' + esc(p.transliteration).replace(/\n/g, '<br>') + '</div>';
@@ -2967,13 +2999,19 @@
     var html = '<section class="ref-view">' +
       '<header class="ref-head"><p class="hero-kicker">Lexicon</p>' +
       '<h1 class="ref-title">Sanskrit words of the scriptures</h1>' +
-      '<p class="ref-sub">Short meanings and Monier-Williams dictionary senses for key terms, with links to the Bhagavad Gita verses where each word appears.</p></header>' +
+      '<p class="ref-sub">Short meanings and Monier-Williams dictionary senses for key terms, with links to the Bhagavad Gita verses where each word appears. Tap any Sanskrit word in a passage, or search the full Monier-Williams dictionary below.</p></header>' +
       '<div class="ref-controls">' +
       '<div class="search-wrap"><span class="search-icon" aria-hidden="true">' + SEARCH_ICON + '</span>' +
       '<input type="search" id="lexSearch" class="ref-search" placeholder="Search terms or meanings&hellip;" aria-label="Search the lexicon" autocomplete="off"></div>' +
       '<div class="cat-row" id="lexCats" role="group" aria-label="Filter terms by category">' + chipsHTML('lex', 'All terms', 'all') + '</div></div>' +
       '<div class="results-head"><span id="lexCount"></span></div>' +
-      '<div class="lex-grid" id="lexResults"></div></section>';
+      '<div class="lex-grid" id="lexResults"></div>' +
+      '<section class="dict-panel" aria-labelledby="dictPanelTitle">' +
+      '<h2 class="rel-title" id="dictPanelTitle">Monier-Williams dictionary</h2>' +
+      '<p class="ref-sub dict-sub">Tap a Sanskrit word in any passage, or type a Devanagari word here. About 251,000 headword forms from the Monier-Williams dictionary.</p>' +
+      '<div class="search-wrap"><span class="search-icon" aria-hidden="true">' + SEARCH_ICON + '</span>' +
+      '<input type="search" id="dictSearch" class="ref-search" placeholder="Type a Devanagari word, e.g. धर्म" aria-label="Search the Monier-Williams dictionary" autocomplete="off"></div>' +
+      '<div id="dictResults" class="dict-results"></div></section></section>';
     view.innerHTML = html;
     document.title = 'Lexicon — Shruti';
     updateLexResults();
@@ -3014,6 +3052,186 @@
     view.innerHTML = html;
     document.title = t.term + ' — Lexicon — Shruti';
     window.scrollTo(0, 0);
+  }
+
+  /* ---------- Monier-Williams dictionary ---------- */
+
+  function loadDictManifest() {
+    if (dictManifest) return Promise.resolve(dictManifest);
+    if (!dictManifestPromise) {
+      dictManifestPromise = fetch('data/dict/index.json').then(function (r) {
+        if (!r.ok) throw new Error('dictionary unavailable');
+        return r.json();
+      }).then(function (m) {
+        dictManifest = m;
+        return m;
+      }).catch(function (e) {
+        dictManifestPromise = null;
+        throw e;
+      });
+    }
+    return dictManifestPromise;
+  }
+
+  function loadDictShard(ch) {
+    if (dictShardCache[ch]) return Promise.resolve(dictShardCache[ch]);
+    return loadDictManifest().then(function (m) {
+      var file = m.files && m.files[ch];
+      if (!file) return { map: {}, entries: [] };
+      if (dictShardCache[ch]) return dictShardCache[ch];
+      return fetch('data/dict/' + file).then(function (r) {
+        if (!r.ok) throw new Error('dictionary shard unavailable');
+        return r.json();
+      }).then(function (j) {
+        var map = {};
+        (j.entries || []).forEach(function (e) {
+          var head = String(e[0] || ''), body = e[1] || '';
+          head.split('|').forEach(function (alt) {
+            var key = normDeva(alt);
+            if (!key) return;
+            if (!map[key]) map[key] = [];
+            map[key].push({ head: head, alt: alt, text: body });
+          });
+        });
+        var shard = { map: map, entries: j.entries || [] };
+        dictShardCache[ch] = shard;
+        return shard;
+      });
+    });
+  }
+
+  function dictLookup(word) {
+    var norm = normDeva(word);
+    if (!norm) return Promise.resolve({ norm: '', exact: [], suggest: [] });
+    return loadDictShard(norm.charAt(0)).then(function (shard) {
+      var exact = shard.map[norm] || [];
+      var suggest = [];
+      if (!exact.length) {
+        var seen = {};
+        shard.entries.forEach(function (e) {
+          var head = String(e[0] || '');
+          var alts = head.split('|');
+          for (var i = 0; i < alts.length; i++) {
+            var n = normDeva(alts[i]);
+            if (!n) continue;
+            var pref = 0;
+            while (pref < norm.length && pref < n.length && norm.charAt(pref) === n.charAt(pref)) pref++;
+            var nearby = n.indexOf(norm) === 0 || (n.length >= 2 && norm.length >= 3 && norm.indexOf(n) === 0) ||
+              (norm.length >= 4 && pref >= Math.max(3, norm.length - 2) && Math.abs(n.length - norm.length) <= 4);
+            if (nearby && !seen[head]) {
+              seen[head] = true;
+              suggest.push({ head: head, alt: alts[i], n: n, pref: pref, diff: Math.abs(n.length - norm.length) });
+              break;
+            }
+          }
+        });
+        suggest.sort(function (a, b) { return b.pref - a.pref || a.diff - b.diff || a.n.localeCompare(b.n); });
+        suggest = suggest.slice(0, 12);
+      }
+      return { norm: norm, exact: exact, suggest: suggest };
+    });
+  }
+
+  function closeDictionary() {
+    var ov = document.getElementById('dictOverlay');
+    if (ov) ov.hidden = true;
+  }
+
+  function renderDictResult(word, res) {
+    var body = document.getElementById('dictBody');
+    if (!body) return;
+    var html = '';
+    if (res.exact.length) {
+      html += res.exact.map(function (e) {
+        return '<section class="dict-entry"><div class="dict-entry-head" lang="sa">' + esc(e.head) + '</div>' +
+          '<div class="dict-entry-text">' + esc(e.text) + '</div></section>';
+      }).join('');
+    } else if (res.suggest.length) {
+      html += '<p class="dict-note">No exact entry for <span lang="sa">' + esc(word) + '</span>. Nearby headwords:</p>' +
+        '<div class="dict-suggest">' + res.suggest.map(function (s) {
+          return '<button type="button" class="dict-chip" data-dict="' + attr(normDeva(s.alt)) + '" lang="sa">' + esc(s.head) + '</button>';
+        }).join('') + '</div>';
+    } else {
+      html += '<div class="dict-empty"><p>No entry found for <span lang="sa">' + esc(word) + '</span>.</p>' +
+        '<p>Monier-Williams lists root forms. Try a shorter word or a related headword.</p></div>';
+    }
+    if (dictManifest) {
+      html += '<p class="src-note">' + esc(dictManifest.source) + ' ' + esc(dictManifest.license) + '</p>';
+    }
+    body.innerHTML = html;
+  }
+
+  function openDictionary(word) {
+    var ov = document.getElementById('dictOverlay');
+    if (!ov) return;
+    var norm = normDeva(word);
+    if (!norm) return;
+    ov.hidden = false;
+    var title = document.getElementById('dictWord');
+    if (title) title.textContent = norm;
+    var body = document.getElementById('dictBody');
+    if (body) body.innerHTML = '<p class="loading dict-loading">Looking up…</p>';
+    var token = ++dictLookupSeq;
+    dictLookup(norm).then(function (res) {
+      if (token !== dictLookupSeq) return;
+      renderDictResult(norm, res);
+    }).catch(function () {
+      if (token !== dictLookupSeq) return;
+      var b = document.getElementById('dictBody');
+      if (b) b.innerHTML = '<div class="dict-empty"><p class="empty-title">Dictionary not available</p><p>Check your connection and try again.</p></div>';
+    });
+  }
+
+  function updateDictResults(q) {
+    var box = document.getElementById('dictResults');
+    if (!box) return;
+    var norm = normDeva(q);
+    if (!norm) {
+      box.innerHTML = q.trim() ? '<p class="dict-hint">Type a Devanagari word.</p>' : '';
+      return;
+    }
+    var seq = ++dictSearchSeq;
+    box.innerHTML = '<p class="dict-hint">Searching…</p>';
+    loadDictManifest().then(function (m) {
+      if (seq !== dictSearchSeq) return;
+      if (!m.files || !m.files[norm.charAt(0)]) {
+        box.innerHTML = '<p class="dict-hint">No headwords start with this letter.</p>';
+        return;
+      }
+      return loadDictShard(norm.charAt(0)).then(function (shard) {
+        if (seq !== dictSearchSeq) return;
+        var res = [], seen = {};
+        shard.entries.forEach(function (e) {
+          var head = String(e[0] || ''), alts = head.split('|'), hit = null;
+          for (var i = 0; i < alts.length; i++) {
+            if (normDeva(alts[i]).indexOf(norm) === 0) { hit = alts[i]; break; }
+          }
+          if (hit && !seen[head]) {
+            seen[head] = true;
+            res.push({ head: head, alt: hit, text: e[1] || '' });
+          }
+        });
+        res.sort(function (a, b) {
+          return normDeva(a.head).length - normDeva(b.head).length || normDeva(a.head).localeCompare(normDeva(b.head));
+        });
+        var total = res.length;
+        res = res.slice(0, 30);
+        if (!res.length) {
+          box.innerHTML = '<p class="dict-hint">No headwords match.</p>';
+          return;
+        }
+        box.innerHTML = '<p class="dict-count">' + total + (total === 1 ? ' headword' : ' headwords') + ' found' +
+          (total > res.length ? ' · showing first ' + res.length : '') + '</p>' +
+          '<div class="dict-result-list">' + res.map(function (r) {
+            var firstLine = String(r.text || '').split('\n')[0];
+            return '<button type="button" class="dict-result" data-dict="' + attr(normDeva(r.alt)) + '">' +
+              '<span class="dict-result-head" lang="sa">' + esc(r.head) + '</span>' +
+              '<span class="dict-result-line">' + esc(teaser(firstLine, 140)) + '</span></button>';
+          }).join('') + '</div>';
+      });
+    }).catch(function () {
+      if (seq === dictSearchSeq) box.innerHTML = '<p class="dict-hint">Dictionary not available.</p>';
+    });
   }
 
   /* ---------- routing ---------- */
@@ -3063,6 +3281,15 @@
       var href = sideA.getAttribute('href');
       closeSidebar();
       if (href === location.hash) { e.preventDefault(); return; }
+    }
+
+    var dictEl = e.target.closest ? e.target.closest('[data-dict]') : null;
+    if (dictEl && !(e.target.closest && e.target.closest('#dictOverlay'))) {
+      var dsel = window.getSelection();
+      if (dsel && !dsel.isCollapsed) return;
+      e.preventDefault();
+      openDictionary(dictEl.dataset.dict);
+      return;
     }
 
     var mark = e.target.closest ? e.target.closest('mark.hl') : null;
@@ -3227,7 +3454,14 @@
   }
 
   function onKeyDown(e) {
+    if ((e.key === 'Enter' || e.key === ' ') && e.target && e.target.classList && e.target.classList.contains('dict-word')) {
+      e.preventDefault();
+      openDictionary(e.target.dataset.dict);
+      return;
+    }
     if (e.key === 'Escape') {
+      var dov = document.getElementById('dictOverlay');
+      if (dov && !dov.hidden) { closeDictionary(); return; }
       if (ui.popover) { closePopover(); return; }
       if (!toolbar.hidden) { hideToolbar(); return; }
       if (ui.sidebarOpen) { closeSidebar(); return; }
@@ -3263,6 +3497,10 @@
     } else if (e.target.id === 'lexSearch') {
       ui.lexFilter.q = e.target.value;
       updateLexResults();
+    } else if (e.target.id === 'dictSearch') {
+      clearTimeout(dictSearchTimer);
+      var dq = e.target.value;
+      dictSearchTimer = setTimeout(function () { updateDictResults(dq); }, 180);
     } else if (e.target.id === 'eohSearch') {
       ui.eohFilter.q = e.target.value;
       updateEohResults();
@@ -3315,6 +3553,20 @@
     popover.addEventListener('click', onPopoverClick);
 
     overlay.addEventListener('click', closeSidebar);
+
+    var dictOverlay = document.getElementById('dictOverlay');
+    if (dictOverlay) {
+      dictOverlay.addEventListener('click', function (e) {
+        if (e.target === dictOverlay || (e.target.closest && e.target.closest('#dictClose'))) {
+          closeDictionary();
+          return;
+        }
+        var dEl = e.target.closest ? e.target.closest('[data-dict]') : null;
+        if (dEl) { e.preventDefault(); openDictionary(dEl.dataset.dict); }
+      });
+    }
+    var dictClose = document.getElementById('dictClose');
+    if (dictClose) dictClose.addEventListener('click', closeDictionary);
 
     document.addEventListener('pointerdown', onDocPointerDown, true);
     document.addEventListener('pointerup', onDocPointerUp);

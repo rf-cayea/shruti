@@ -38,7 +38,7 @@
   </main>
 
   <footer class="site-footer">
-    <p>Bhagavad Gita by Shri Purohit Swami (1935), with Swami Sivananda as an alternate reading; the Principal Upanishads by F. Max Müller (1879, 1884). Srimad Bhagavatam translation, synonyms, and purports by A.C. Bhaktivedanta Swami Prabhupada (srimad-bhagavatam.github.io). Valmiki Ramayana, Ramcharitmanas, Mahabharata, Rigveda, Shukla Yajurveda, Samaveda (Griffith, 1895), and Atharvaveda from DharmicData (ODbL). Encyclopedia introductions from Wikipedia (CC BY-SA 4.0) and the Encyclopedia of Hinduism (eoh-mvc, University of Mysore); lexicon meanings from Monier-Williams (1899) via Cologne Digital Sanskrit Dictionaries (CC BY-SA 4.0). Your highlights and notes stay on this device.</p>
+    <p>Bhagavad Gita by Shri Purohit Swami (1935), with Swami Sivananda as an alternate reading; the Principal Upanishads by F. Max Müller (1879, 1884). Srimad Bhagavatam translation, synonyms, and purports by A.C. Bhaktivedanta Swami Prabhupada (srimad-bhagavatam.github.io). Valmiki Ramayana, Ramcharitmanas, Mahabharata, Rigveda, Shukla Yajurveda, Samaveda (Griffith, 1895), and Atharvaveda from DharmicData (ODbL). Encyclopedia introductions from Wikipedia (CC BY-SA 4.0) and the Encyclopedia of Hinduism (eoh-mvc, University of Mysore); lexicon and dictionary meanings from Monier-Williams (1899) via Cologne Digital Sanskrit Dictionaries and the Stardict package from indic-dict/stardict-sanskrit (CC BY-SA 4.0). Your highlights and notes stay on this device.</p>
     <p><a href="https://github.com/rf-cayea/shruti/blob/main/README.md" target="_blank" rel="noopener noreferrer">Read the README: features, data scripts, and deploy steps</a></p>
   </footer>
 
@@ -46,6 +46,15 @@
   <div id="popover" class="popover" role="dialog" aria-label="Highlight actions" hidden></div>
   <div id="overlay" class="overlay" hidden></div>
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  <div id="dictOverlay" class="dict-overlay" hidden>
+    <div class="dict-dialog" role="dialog" aria-modal="true" aria-labelledby="dictWord">
+      <div class="dict-head">
+        <div><p class="dict-kicker">Monier-Williams dictionary</p><h2 class="dict-title" id="dictWord" lang="sa"></h2></div>
+        <button type="button" class="iconbtn dict-close" id="dictClose" aria-label="Close dictionary">&#10005;</button>
+      </div>
+      <div class="dict-body" id="dictBody"></div>
+    </div>
+  </div>
 
   <script src="app.js"></script>
 </body>

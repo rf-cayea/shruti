@@ -16,6 +16,7 @@ Shruti is a progressive web app (PWA) for reading and studying Hindu scriptures.
 - **Search** across every translation and transliteration of the scriptures, and across the Encyclopedia of Hinduism entries, with exact phrase search in double quotes, scope filter, highlighted excerpts, and links that open the passage or entry.
 - **Encyclopedia** with 101 Wikipedia topic articles, and the Encyclopedia of Hinduism (A–Z, loaded on demand).
 - **Sanskrit lexicon** with 98 terms, meanings, and links to Gita verses.
+- **Monier-Williams dictionary lookup**: tap any Sanskrit word in a passage, or search Devanagari words from the Lexicon page. The dictionary has about 251,000 headword forms in 47 lazy-loaded shards.
 - **Verse of the day**: the home page shows one verse each day from the Bhagavad Gita and the twelve Upanishads, chosen from the local date. Click **Read in context** to open it in the reader. It works offline because the text comes from `data/library.json`, which is always cached.
 - **Reading progress**: each scripture tracks the sections you open. When you open a section, it is marked read in the contents list, which scrolls to your current section. The reader shows a progress bar with a counter such as "Verse 47 of 701" and how many sections you have read. Library cards show progress for each started scripture.
 - **Study tools**: highlights in eight colours, notes, bookmarks, verse and passage selection, share, search and filters on notes and bookmarks, saved reading position, five reading fonts (Lora, Merriweather, Libre Baskerville, Open Sans, and Inter), and a text size control (85% to 145%). Font and text size choices stay on the device.
@@ -67,6 +68,7 @@ fonts/                    Five reading fonts (WOFF2) and their licenses
 data/library/<textId>.<hash>.json  Optional offline bundles: Valmiki Ramayana, Ramcharitmanas, Mahabharata
 data/encyclopedia.json    Wikipedia topic articles
 data/lexicon.json         Sanskrit lexicon
+data/dict/                Monier-Williams dictionary index and shards (28.7 MB)
 data/catalog.json         Metadata, shelves, and section lists for the other catalog texts
 data/texts/<textId>/      One JSON file per section, loaded on demand (Srimad Bhagavatam, Vedas)
 data/eoh.json             Encyclopedia of Hinduism entries (loaded on demand)
@@ -84,6 +86,7 @@ All scripts use only the Python 3 standard library. Run them from the repository
 | --- | --- | --- |
 | `python3 scripts/build_library.py` | Builds `data/library.json` (Gita and Upanishads, with Sanskrit/IAST from `scripts/isha_sanskrit.json` and `scripts/upanishad_sanskrit.json`). | Network |
 | `python3 scripts/build_reference.py` | Builds `data/encyclopedia.json` and `data/lexicon.json`. | Network |
+| `python3 scripts/build_dictionary.py` | Builds `data/dict/` from the Monier-Williams `mw-cologne` dictionary in `indic-dict/stardict-sanskrit`. | Network |
 | `python3 scripts/build_unified_library.py` | Builds `data/catalog.json`, `data/texts/`, `data/eoh.json`, `data/eoh-links.json`, and runs `bundle_offline_library.py`. | Sibling clones: `DharmicData`, `srimad-bhagavatam.github.io`, `eoh-mvc`, `hindu-scripture-app` in the parent folder; Node.js if DharmicData web data is missing |
 | `python3 scripts/bundle_offline_library.py` | Bundles Valmiki Ramayana (7 kandas), Ramcharitmanas, and Mahabharata (18 parvas) into `data/library/` for optional offline download, and removes their per-section files. | None |
 | `python3 scripts/build_search_index.py` | Builds `data/search/` from `library.json`, `data/texts/`, bundles, and `data/eoh.json`. | None |
@@ -222,6 +225,6 @@ The version should match `git show HEAD:sw.js | grep "const VERSION"`. GitHub Pa
 - Reading fonts: Lora, Merriweather, Libre Baskerville, Open Sans, and Inter, SIL Open Font License 1.1 (see `fonts/licenses/`).
 - Encyclopedia topics: Wikipedia, CC BY-SA 4.0, intro extracts trimmed for the app.
 - Encyclopedia of Hinduism: `eoh-mvc`, University of Mysore, entries trimmed for the app.
-- Lexicon: Monier-Williams, A Sanskrit-English Dictionary (1899), via Cologne Digital Sanskrit Dictionaries, CC BY-SA 4.0; abridged.
+- Lexicon and dictionary: Monier-Williams, A Sanskrit-English Dictionary (1899), via Cologne Digital Sanskrit Dictionaries (CC BY-SA 4.0). The full dictionary shards use the `mw-cologne` Babylon file from `indic-dict/stardict-sanskrit` (`sa-head/en-entries/mw-cologne`).
 
 Full source and license notes also appear in the app footer and on each text's reader page.
