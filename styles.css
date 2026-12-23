@@ -486,6 +486,36 @@ button { cursor: pointer; }
 
 .card-open { margin-left: auto; color: var(--saffron-deep); font-weight: 700; }
 
+.card-progress { margin-top: 10px; }
+
+.card-progress-top {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 10px;
+  margin-bottom: 6px;
+  font-size: 0.76rem;
+  color: var(--ink-soft);
+}
+
+.card-progress-top span:first-child { font-weight: 600; }
+.card-progress-top span:last-child { color: var(--muted); }
+
+.progress-track {
+  height: 8px;
+  border-radius: 999px;
+  background: #eadcc4;
+  overflow: hidden;
+}
+
+.progress-track > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--saffron), var(--gold));
+  transition: width 0.2s ease;
+}
+
 /* ---------- Reader ---------- */
 
 .reader {
@@ -527,6 +557,13 @@ button { cursor: pointer; }
   font-family: var(--dev);
   font-size: 0.95rem;
   color: var(--saffron-deep);
+}
+
+.side-progress-text {
+  margin: 8px 0 0;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--ink-soft);
 }
 
 .side-label {
@@ -582,6 +619,48 @@ button { cursor: pointer; }
   font-size: 0.72rem;
   font-weight: 700;
   color: #4e7d3a;
+}
+
+.sec-read {
+  flex: none;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--saffron-deep);
+}
+
+.section-list a.is-read:not(.current) .sec-title { color: var(--muted); }
+
+.read-progress {
+  margin: 14px 0 4px;
+  padding: 12px 15px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.read-progress-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 12px;
+  margin-bottom: 8px;
+}
+
+.read-progress-title {
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.read-progress-label { font-size: 0.84rem; font-weight: 600; color: var(--ink-soft); }
+
+.read-progress-sub {
+  margin: 7px 0 0;
+  font-size: 0.76rem;
+  color: var(--muted);
 }
 
 .side-notes {

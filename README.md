@@ -17,8 +17,9 @@ Shruti is a progressive web app (PWA) for reading and studying Hindu scriptures.
 - **Encyclopedia** with 101 Wikipedia topic articles, and the Encyclopedia of Hinduism (A–Z, loaded on demand).
 - **Sanskrit lexicon** with 98 terms, meanings, and links to Gita verses.
 - **Verse of the day**: the home page shows one verse each day from the Bhagavad Gita and the twelve Upanishads, chosen from the local date. Click **Read in context** to open it in the reader. It works offline because the text comes from `data/library.json`, which is always cached.
+- **Reading progress**: each scripture tracks the sections you open. When you open a section, it is marked read in the contents list, which scrolls to your current section. The reader shows a progress bar with a counter such as "Verse 47 of 701" and how many sections you have read. Library cards show progress for each started scripture.
 - **Study tools**: highlights in eight colours, notes, bookmarks, verse and passage selection, share, search and filters on notes and bookmarks, saved reading position, five reading fonts (Lora, Merriweather, Libre Baskerville, Open Sans, and Inter), and a text size control (85% to 145%). Font and text size choices stay on the device.
-- **Back up and restore**: click **Export** on the Notes or Bookmarks page to download one JSON file with your highlights, notes, bookmarks, settings, and last reading position. Click **Import** to merge a backup file into the current device.
+- **Back up and restore**: click **Export** on the Notes or Bookmarks page to download one JSON file with your highlights, notes, bookmarks, reading progress, settings, and last reading position. Click **Import** to merge a backup file into the current device.
 - **Sanskrit where available**: passages show Sanskrit for the Bhagavad Gita, Valmiki Ramayana, and Isha Upanishad. Use the **Sanskrit** button in the reader to show or hide it. Texts whose main text is already Devanagari, such as Ramcharitmanas, Mahabharata, and the Vedas, show it as the main reading.
 - **Offline use**: app shell, encyclopedia, and visited search data are cached by a service worker. The Bhagavad Gita and twelve Upanishads are always available offline. Downloads are optional: use **Download offline** for Valmiki Ramayana, Ramcharitmanas, or the Mahabharata, and **Save offline** for a section of Srimad Bhagavatam or the Vedas.
 - **Move between sections**: in the reader, press the Left or Right arrow key on a keyboard, or swipe left or right on a touch screen, to go to the previous or next section. Arrow keys do not move between sections while you type in a field or have text selected.
@@ -36,8 +37,8 @@ Shruti is a progressive web app (PWA) for reading and studying Hindu scriptures.
 
 The **Export** and **Import** buttons are at the top of the Notes page and the Bookmarks page.
 
-- **Export** downloads `shruti-backup-YYYY-MM-DD.json`. The file holds your highlights, notes, bookmarks, reading settings, and last reading position. The app does not upload it anywhere.
-- **Import** merges a backup file into this device. Existing items stay. Duplicate highlights, notes, and bookmarks are skipped, so you can import the same file more than once. Settings in the file replace the settings on this device. The reading position in the file is used only when this device has none.
+- **Export** downloads `shruti-backup-YYYY-MM-DD.json`. The file holds your highlights, notes, bookmarks, read sections, reading settings, and last reading position. The app does not upload it anywhere.
+- **Import** merges a backup file into this device. Existing items stay. Duplicate highlights, notes, bookmarks, and read sections are skipped, so you can import the same file more than once. Settings in the file replace the settings on this device. The reading position in the file is used only when this device has none.
 - The buttons appear even when the page is empty, so you can import a backup on a new device or after clearing site data.
 - An invalid or unrelated file is rejected with a message, and your saved data does not change.
 

@@ -124,6 +124,7 @@
       highlights: {},
       notes: {},
       bookmarks: {},
+      read: {},
       prefs: { sanskrit: true, translit: false, alt: false, font: 'lora', textSize: 100 },
       lastRead: null
     };
@@ -139,6 +140,13 @@
         base.highlights = data.highlights && typeof data.highlights === 'object' ? data.highlights : {};
         base.notes = data.notes && typeof data.notes === 'object' ? data.notes : {};
         base.bookmarks = data.bookmarks && typeof data.bookmarks === 'object' ? data.bookmarks : {};
+        base.read = {};
+        if (data.read && typeof data.read === 'object' && !Array.isArray(data.read)) {
+          Object.keys(data.read).forEach(function (textId) {
+            var m = data.read[textId];
+            if (m && typeof m === 'object' && !Array.isArray(m)) base.read[textId] = m;
+          });
+        }
         base.prefs = Object.assign(base.prefs, data.prefs || {});
         if (!FONTS.some(function (f) { return f.id === base.prefs.font; })) base.prefs.font = FONTS[0].id;
         var storedSize = Number(base.prefs.textSize);
@@ -216,6 +224,72 @@
     return !!(marks.bookmarks && marks.bookmarks[key]);
   }
 
+  /* ---------- reading progress ---------- */
+
+  function readMapFor(textId) {
+    var m = marks.read && marks.read[textId];
+    return m && typeof m === 'object' && !Array.isArray(m) ? m : null;
+  }
+
+  function isSectionRead(textId, sectionId) {
+    var m = readMapFor(textId);
+    return !!(m && m[sectionId]);
+  }
+
+  function markSectionRead(textId, sectionId) {
+    if (!marks.read || typeof marks.read !== 'object' || Array.isArray(marks.read)) marks.read = {};
+    if (!marks.read[textId] || typeof marks.read[textId] !== 'object' || Array.isArray(marks.read[textId])) marks.read[textId] = {};
+    if (marks.read[textId][sectionId]) return false;
+    marks.read[textId][sectionId] = Date.now();
+    return true;
+  }
+
+  function sectionPassageCount(section) {
+    if (typeof section.count === 'number') return section.count;
+    if (Array.isArray(section.passages)) {
+      return section.passages.filter(function (p) { return p.kind !== 'heading'; }).length;
+    }
+    return 0;
+  }
+
+  function progressWord(text) {
+    return text.id === 'bhagavad-gita' ? 'Verse' : 'Passage';
+  }
+
+  function progressLabel(text, prog) {
+    return progressWord(text) + ' ' + prog.passagesRead.toLocaleString() + ' of ' + prog.totalPassages.toLocaleString();
+  }
+
+  function sectionUnitWord(text, count) {
+    var word = text.sectionWord || 'sections';
+    return count === 1 ? word.replace(/s$/, '') : word;
+  }
+
+  function progressOf(text) {
+    var map = readMapFor(text.id) || {};
+    var sectionsRead = 0, passagesRead = 0, totalPassages = 0;
+    text.sections.forEach(function (s) {
+      var c = sectionPassageCount(s);
+      totalPassages += c;
+      if (map[s.id]) {
+        sectionsRead++;
+        passagesRead += c;
+      }
+    });
+    if (typeof text.passageCount === 'number' && text.passageCount > 0) totalPassages = text.passageCount;
+    var totalSections = text.sections.length;
+    var ratio = totalPassages > 0 ? passagesRead / totalPassages : (totalSections ? sectionsRead / totalSections : 0);
+    var pct = Math.max(0, Math.min(100, Math.round(ratio * 1000) / 10));
+    return {
+      sectionsRead: sectionsRead,
+      totalSections: totalSections,
+      passagesRead: passagesRead,
+      totalPassages: totalPassages,
+      pct: pct,
+      done: totalSections > 0 && sectionsRead >= totalSections
+    };
+  }
+
   function showToast(msg, isError) {
     var el = document.getElementById('toast');
     if (!el) return;
@@ -234,7 +308,7 @@
   function backupBarHTML() {
     return '<div class="backup-bar">' +
       '<div class="backup-text"><p class="backup-title">Back up your study data</p>' +
-      '<p class="backup-desc">Save your highlights, notes, bookmarks, and settings to one file. Import a backup file to merge it into this device.</p></div>' +
+      '<p class="backup-desc">Save your highlights, notes, bookmarks, reading progress, and settings to one file. Import a backup file to merge it into this device.</p></div>' +
       '<div class="backup-actions">' +
       '<button type="button" class="btn btn-ghost" data-action="export-data">Export</button>' +
       '<button type="button" class="btn btn-ghost" data-action="import-data">Import</button>' +
@@ -252,6 +326,7 @@
           highlights: marks.highlights,
           notes: marks.notes,
           bookmarks: marks.bookmarks,
+          read: marks.read,
           prefs: marks.prefs,
           lastRead: marks.lastRead
         }
@@ -283,7 +358,7 @@
 
   // Merge imported data into the saved data. Existing items stay, and duplicates are skipped.
   function mergeBackupData(data) {
-    var added = { highlights: 0, notes: 0, bookmarks: 0 };
+    var added = { highlights: 0, notes: 0, bookmarks: 0, read: 0 };
     var hasMap = function (v) { return v && typeof v === 'object' && !Array.isArray(v); };
 
     var inHighlights = hasMap(data.highlights) ? data.highlights : {};
@@ -343,6 +418,19 @@
       added.bookmarks++;
     });
 
+    var inRead = hasMap(data.read) ? data.read : {};
+    Object.keys(inRead).forEach(function (textId) {
+      var t = textById[textId];
+      if (!t || !hasMap(inRead[textId])) return;
+      if (!hasMap(marks.read[textId])) marks.read[textId] = {};
+      var dest = marks.read[textId];
+      t.sections.forEach(function (s) {
+        if (!inRead[textId][s.id] || dest[s.id]) return;
+        dest[s.id] = backupTs(inRead[textId][s.id]);
+        added.read++;
+      });
+    });
+
     if (hasMap(data.prefs)) {
       ['sanskrit', 'translit', 'alt'].forEach(function (k) {
         if (typeof data.prefs[k] === 'boolean') marks.prefs[k] = data.prefs[k];
@@ -369,6 +457,7 @@
     if (added.highlights) parts.push(added.highlights + (added.highlights === 1 ? ' highlight' : ' highlights'));
     if (added.notes) parts.push(added.notes + (added.notes === 1 ? ' note' : ' notes'));
     if (added.bookmarks) parts.push(added.bookmarks + (added.bookmarks === 1 ? ' bookmark' : ' bookmarks'));
+    if (added.read) parts.push(added.read + (added.read === 1 ? ' read section' : ' read sections'));
     if (!parts.length) return 'No new items. Your data already has them.';
     if (parts.length > 1) parts[parts.length - 1] = 'and ' + parts[parts.length - 1];
     return 'Imported ' + parts.join(parts.length > 2 ? ', ' : ' ') + '.';
@@ -396,7 +485,7 @@
         return;
       }
       var d = root.data;
-      if (!d.highlights && !d.notes && !d.bookmarks) {
+      if (!d.highlights && !d.notes && !d.bookmarks && !d.read) {
         showToast('This file is not a Shruti backup.', true);
         return;
       }
@@ -1500,13 +1589,23 @@
     var nSections = t.sectionCount || t.sections.length;
     var word = t.sectionWord || 'sections';
     var unitText = nSections === 1 ? word.replace(/s$/, '') : word;
+    var prog = progressOf(t);
+    var progHtml = '';
+    if (prog.sectionsRead) {
+      progHtml = '<div class="card-progress">' +
+        '<div class="card-progress-top"><span>' + esc(progressLabel(t, prog)) + '</span>' +
+        '<span>' + prog.sectionsRead + ' of ' + prog.totalSections + ' ' + esc(unitText) + ' read</span></div>' +
+        '<div class="progress-track" role="progressbar" aria-label="Reading progress in ' + attr(t.title) + '" aria-valuemin="0" aria-valuemax="' + (prog.totalPassages || 1) + '" aria-valuenow="' + prog.passagesRead + '"><span style="width:' + prog.pct + '%"></span></div>' +
+        '</div>';
+    }
     return '<a class="text-card" href="' + linkRead(t.id, targetSection, at) + '">' +
       (t.nativeTitle ? '<span class="card-native" lang="sa">' + esc(t.nativeTitle) + '</span>' : '') +
       '<span class="card-cat">' + esc(t.category) + '</span>' +
       '<h2>' + esc(t.title) + '</h2>' +
       '<p class="card-desc">' + esc(t.description || '') + '</p>' +
       '<p class="card-meta">' + esc(t.translator) + ' &middot; ' + nSections + ' ' + esc(unitText) + '</p>' +
-      '<span class="card-foot"><span class="card-count">' + (count ? '<span class="pill">' + count + ' in notebook</span>' : 'Not started') + '</span>' +
+      progHtml +
+      '<span class="card-foot"><span class="card-count">' + (count ? '<span class="pill">' + count + ' in notebook</span>' : (prog.sectionsRead ? (prog.done ? 'Complete' : 'Reading') : 'Not started')) + '</span>' +
       '<span class="card-open">Open &rarr;</span></span></a>';
   }
 
@@ -1749,7 +1848,9 @@
     var bundleSaved = bundleRel ? !!bundlePaths[new URL(bundleRel, location.href).pathname] : false;
 
     marks.lastRead = { textId: text.id, sectionId: section.id, at: route.at || null };
+    markSectionRead(text.id, section.id);
     saveMarks();
+    var prog = progressOf(text);
 
     var html = '<div class="reader">';
     // sidebar
@@ -1757,12 +1858,18 @@
       '<a class="side-back" href="#/">&larr; Library</a>' +
       '<h2 class="side-title">' + esc(text.title) + '</h2>' +
       (text.nativeTitle ? '<p class="side-native" lang="sa">' + esc(text.nativeTitle) + '</p>' : '') +
+      '<p class="side-progress-text">' + prog.sectionsRead + ' of ' + prog.totalSections + ' ' + esc(sectionUnitWord(text, prog.totalSections)) + ' read' + (prog.done ? ' &middot; Complete' : '') + '</p>' +
       '<p class="side-label">Contents</p><nav class="section-list">';
     text.sections.forEach(function (s, idx) {
       var srel = sectionFileRel(text, s);
       var sSaved = srel && !!savedPaths[sectionPath(srel)];
-      html += '<a href="' + linkRead(text.id, s.id) + '"' + (s.id === section.id ? ' class="current" aria-current="true"' : '') + ' data-section="' + attr(s.id) + '">' +
+      var sRead = isSectionRead(text.id, s.id);
+      var sClass = [];
+      if (s.id === section.id) sClass.push('current');
+      if (sRead) sClass.push('is-read');
+      html += '<a href="' + linkRead(text.id, s.id) + '"' + (sClass.length ? ' class="' + sClass.join(' ') + '"' : '') + (s.id === section.id ? ' aria-current="true"' : '') + ' data-section="' + attr(s.id) + '">' +
         '<span class="sec-num">' + String(idx + 1).padStart(2, '0') + '</span><span class="sec-title">' + esc(s.title) + '</span>' +
+        (sRead ? '<span class="sec-read" title="Read" aria-label="Read">&#10003;</span>' : '') +
         (srel && offlineSupported() ? '<span class="sec-off" title="Saved offline" aria-label="Saved offline"' + (sSaved ? '' : ' hidden') + '>&#10003;</span>' : '') +
         '</a>';
     });
@@ -1775,7 +1882,13 @@
         ? esc(text.category) + ' &middot; ' + esc(text.translator)
         : esc(text.title) + (text.nativeTitle ? ' &middot; <span lang="sa">' + esc(text.nativeTitle) + '</span>' : '')) + '</p>' +
       '<h1>' + esc(section.title) + '</h1>' +
-      (section.subtitle ? '<p class="section-sub">' + esc(section.subtitle) + '</p>' : '') + '</header>';
+      (section.subtitle ? '<p class="section-sub">' + esc(section.subtitle) + '</p>' : '') + '</header>' +
+      '<div class="read-progress">' +
+      '<div class="read-progress-top"><span class="read-progress-title">Reading progress</span>' +
+      '<span class="read-progress-label">' + esc(progressLabel(text, prog)) + '</span></div>' +
+      '<div class="progress-track" role="progressbar" aria-label="Reading progress in ' + attr(text.title) + '" aria-valuemin="0" aria-valuemax="' + (prog.totalPassages || 1) + '" aria-valuenow="' + prog.passagesRead + '" aria-valuetext="' + attr(prog.passagesRead + ' of ' + prog.totalPassages + ' ' + progressWord(text).toLowerCase() + (prog.totalPassages === 1 ? '' : 's') + ' read, ' + Math.round(prog.pct) + ' percent') + '"><span style="width:' + prog.pct + '%"></span></div>' +
+      '<p class="read-progress-sub">' + prog.sectionsRead + ' of ' + prog.totalSections + ' ' + esc(sectionUnitWord(text, prog.totalSections)) + ' read' + (prog.done ? ' &middot; Complete' : '') + '</p>' +
+      '</div>';
 
     var sectionSanskrit = section.passages.some(function (p) { return !!p.sanskrit; });
     var sectionTranslit = section.passages.some(function (p) { return !!p.transliteration; });
@@ -1855,6 +1968,14 @@
 
     view.innerHTML = html;
     document.title = (section.title === text.title ? text.title : section.title + ' · ' + text.title) + ' — Shruti';
+    var sideEl = document.getElementById('sidebar');
+    var curLink = view.querySelector('.section-list a.current');
+    if (sideEl && curLink) {
+      var sideRect = sideEl.getBoundingClientRect();
+      var curRect = curLink.getBoundingClientRect();
+      var linkOffset = curRect.top - sideRect.top + sideEl.scrollTop;
+      sideEl.scrollTop = Math.max(0, linkOffset - Math.round(sideEl.clientHeight / 3));
+    }
     updateSelectBar();
 
     var compInput = view.querySelector('.composer-input');
