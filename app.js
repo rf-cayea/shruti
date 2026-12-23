@@ -61,7 +61,8 @@
     search: {
       q: '', scope: 'all', tokens: [], tokenSet: {}, seq: 0,
       byText: {}, meta: {}, total: 0, shown: 60, loading: false,
-      failed: 0, scopeIds: [], doneCount: 0
+      failed: 0, scopeIds: [], doneCount: 0,
+      eohDocs: null, eohMeta: null, eohFailed: false
     }
   };
 
@@ -765,7 +766,8 @@
   }
 
   function searchOptionList() {
-    var h = '<option value="all">All scriptures</option>';
+    var h = '<option value="all"' + (ui.search.scope === 'all' ? ' selected' : '') + '>All scriptures and encyclopedia</option>' +
+      '<option value="eoh"' + (ui.search.scope === 'eoh' ? ' selected' : '') + '>Encyclopedia of Hinduism</option>';
     texts.forEach(function (t) {
       h += '<option value="' + attr(t.id) + '"' + (ui.search.scope === t.id ? ' selected' : '') + '>' + esc(t.title) + '</option>';
     });
@@ -777,8 +779,8 @@
       return '<div class="search-hint"><p>Type at least one word that is not a common word like &ldquo;the&rdquo; or &ldquo;and&rdquo;.</p></div>';
     }
     return '<div class="search-hint">' +
-      '<p>Type a word to search every scripture at once. Each result shows a short excerpt and opens the passage in the reader.</p>' +
-      '<p class="search-tips">Tips: punctuation and accents are ignored, so <em>moksha</em> finds <em>mokṣa</em>. Several words must all appear in the same passage. Sanskrit words are matched by their transliteration, and Devanagari text like <span lang="hi">राम</span> works too.</p>' +
+      '<p>Type a word to search every scripture and the Encyclopedia of Hinduism at once. Each result shows a short excerpt and opens the passage or encyclopedia entry.</p>' +
+      '<p class="search-tips">Tips: punctuation and accents are ignored, so <em>moksha</em> finds <em>mokṣa</em>. Several words must all appear in the same passage or entry. Sanskrit words are matched by their transliteration, and Devanagari text like <span lang="hi">राम</span> works too.</p>' +
       '</div>';
   }
 
@@ -794,7 +796,7 @@
     ui.composer = null;
     var q = route.q || '';
     var scope = route.scope || 'all';
-    if (scope !== 'all' && !textById[scope]) scope = 'all';
+    if (scope !== 'all' && scope !== 'eoh' && !textById[scope]) scope = 'all';
     ui.search.q = q;
     ui.search.scope = scope;
     ui.search.seq++;
@@ -806,15 +808,18 @@
     ui.search.failed = 0;
     ui.search.tokens = [];
     ui.search.tokenSet = {};
+    ui.search.eohDocs = null;
+    ui.search.eohMeta = null;
+    ui.search.eohFailed = false;
     view.innerHTML = '<div class="ref-view search-view">' +
       '<header class="ref-head">' +
-      '<p class="crumb">Scripture search</p>' +
-      '<h1 class="ref-title">Search every scripture</h1>' +
-      '<p class="ref-sub">Look through the translations and transliterations of all ' + texts.length + ' texts. Open any result to read the passage in place.</p>' +
+      '<p class="crumb">Search</p>' +
+      '<h1 class="ref-title">Search scriptures and encyclopedia</h1>' +
+      '<p class="ref-sub">Look through the translations and transliterations of all ' + texts.length + ' texts and the Encyclopedia of Hinduism. Open any result to read the passage or entry in place.</p>' +
       '</header>' +
       '<div class="ref-controls">' +
       '<div class="search-wrap"><span class="search-icon" aria-hidden="true">' + SEARCH_ICON + '</span>' +
-      '<input type="search" id="textSearch" class="ref-search" placeholder="Search all scriptures&hellip;" value="' + attr(q) + '" aria-label="Search all scriptures" autocomplete="off"></div>' +
+      '<input type="search" id="textSearch" class="ref-search" placeholder="Search scriptures and encyclopedia&hellip;" value="' + attr(q) + '" aria-label="Search scriptures and encyclopedia" autocomplete="off"></div>' +
       '<div class="search-row"><label class="field search-scope-field"><span>Search in</span>' +
       '<select id="searchScope" aria-label="Choose which scripture to search">' + searchOptionList() + '</select></label>' +
       '<p class="search-status" id="searchStatus" role="status" aria-live="polite"></p></div>' +
@@ -845,23 +850,32 @@
     ui.search.shown = 60;
     ui.search.failed = 0;
     ui.search.doneCount = 0;
+    ui.search.eohDocs = null;
+    ui.search.eohMeta = null;
+    ui.search.eohFailed = false;
     syncSearchURL();
     if (!tokens.length) {
       resultsEl.innerHTML = searchHintHTML(q);
       statusEl.textContent = '';
       return;
     }
+    var includeEoh = ui.search.scope === 'all' || ui.search.scope === 'eoh';
     var scopeIds = [];
-    texts.forEach(function (t, ti) {
-      if (ui.search.scope === 'all' || ui.search.scope === t.id) scopeIds.push(ti);
-    });
-    if (!scopeIds.length) texts.forEach(function (t, ti) { scopeIds.push(ti); });
+    if (ui.search.scope !== 'eoh') {
+      texts.forEach(function (t, ti) {
+        if (ui.search.scope === 'all' || ui.search.scope === t.id) scopeIds.push(ti);
+      });
+      if (!scopeIds.length) texts.forEach(function (t, ti) { scopeIds.push(ti); });
+    }
     ui.search.scopeIds = scopeIds;
     ui.search.loading = true;
     resultsEl.innerHTML = '';
     var byText = ui.search.byText;
     var total = 0;
-    statusEl.textContent = 'Searching ' + scopeIds.length + (scopeIds.length === 1 ? ' scripture…' : ' scriptures…');
+    var sourceCount = scopeIds.length + (includeEoh ? 1 : 0);
+    statusEl.textContent = scopeIds.length
+      ? 'Searching ' + sourceCount + (sourceCount === 1 ? ' source…' : ' sources…')
+      : 'Searching the Encyclopedia of Hinduism…';
     var renderTimer = null;
     function scheduleRender() {
       if (renderTimer) return;
@@ -897,13 +911,53 @@
           }
         }
         ui.search.total = total;
-        statusEl.textContent = 'Searching ' + ui.search.doneCount + ' of ' + scopeIds.length + ' scriptures…';
+        statusEl.textContent = 'Searching ' + ui.search.doneCount + ' of ' + sourceCount + ' sources…';
         scheduleRender();
       }
+    }
+    async function runEohSearch() {
+      var res;
+      try {
+        var shard = await loadSearchShard('eoh');
+        if (seq !== ui.search.seq) return;
+        if (!shard) {
+          res = { failed: true };
+        } else {
+          var lists = [];
+          for (var k = 0; k < tokens.length; k++) {
+            var enc = shard.terms && shard.terms[tokens[k]];
+            if (!enc) { lists = null; break; }
+            lists.push(decodePostings(enc));
+          }
+          var docs = lists && lists.length ? (lists.length === 1 ? lists[0] : intersectLists(lists)) : [];
+          if (!docs.length) {
+            res = { shard: shard, docs: [] };
+          } else {
+            var data = await loadEoh();
+            if (seq !== ui.search.seq) return;
+            res = data ? { shard: shard, docs: docs } : { failed: true };
+          }
+        }
+      } catch (e) {
+        res = { failed: true };
+      }
+      if (seq !== ui.search.seq) return;
+      ui.search.doneCount++;
+      if (res.failed) {
+        ui.search.eohFailed = true;
+      } else if (res.docs.length) {
+        ui.search.eohMeta = res.shard;
+        ui.search.eohDocs = res.docs;
+        total += res.docs.length;
+      }
+      ui.search.total = total;
+      statusEl.textContent = 'Searching ' + ui.search.doneCount + ' of ' + sourceCount + ' sources…';
+      scheduleRender();
     }
     var workers = [];
     var n = Math.min(6, scopeIds.length);
     for (var w = 0; w < n; w++) workers.push(worker());
+    if (includeEoh) workers.push(runEohSearch());
     await Promise.all(workers);
     if (seq !== ui.search.seq) return;
     if (renderTimer) { clearTimeout(renderTimer); renderTimer = null; }
@@ -919,15 +973,43 @@
     if (!statusEl) return;
     var q = ui.search.q.trim();
     var total = ui.search.total;
-    var scoped = ui.search.scope !== 'all' ? getText(ui.search.scope) : null;
+    var scope = ui.search.scope;
+    var scoped = scope !== 'all' && scope !== 'eoh' ? getText(scope) : null;
+    var eohN = (ui.search.eohDocs || []).length;
+    var textN = Math.max(0, total - eohN);
+    var failMsg = '';
+    if (ui.search.failed) {
+      failMsg += ' ' + ui.search.failed + ' of ' + ui.search.scopeIds.length + ' scriptures could not load. Connect once and search again to save search data for offline use.';
+    }
+    if (ui.search.eohFailed) {
+      failMsg += ' The Encyclopedia of Hinduism could not load. Connect once and search again to save it for offline use.';
+    }
     var msg;
     if (!total) {
-      msg = 'No passages match \u201c' + q + '\u201d' + (scoped ? ' in ' + scoped.title : '') + '. Try fewer words or check the spelling.';
+      if (scope === 'eoh' && ui.search.eohFailed) {
+        msg = 'The Encyclopedia of Hinduism could not load. Connect once and search again to save it for offline use.';
+      } else if (ui.search.failed && ui.search.failed === ui.search.scopeIds.length) {
+        msg = 'Search data could not load. Connect once and search again to save search data for offline use.';
+        if (ui.search.eohFailed) msg += ' The Encyclopedia of Hinduism could not load.';
+      } else {
+        msg = 'No results match \u201c' + q + '\u201d' +
+          (scope === 'eoh' ? ' in the Encyclopedia of Hinduism' : (scoped ? ' in ' + scoped.title : '')) +
+          '. Try fewer words or check the spelling.' + failMsg;
+      }
     } else {
-      msg = total + (total === 1 ? ' passage' : ' passages') + (scoped ? ' in ' + scoped.title : ' across all scriptures');
-    }
-    if (ui.search.failed) {
-      msg += ' ' + ui.search.failed + ' of ' + ui.search.scopeIds.length + ' scriptures could not load. Connect once and search again to save search data for offline use.';
+      if (scope === 'eoh') {
+        msg = total + (total === 1 ? ' encyclopedia entry' : ' encyclopedia entries');
+      } else if (scoped) {
+        msg = total + (total === 1 ? ' passage' : ' passages') + ' in ' + scoped.title;
+      } else if (eohN && textN) {
+        msg = total + ' results: ' + textN + ' scripture ' + (textN === 1 ? 'passage' : 'passages') +
+          ' and ' + eohN + ' encyclopedia ' + (eohN === 1 ? 'entry' : 'entries');
+      } else if (eohN) {
+        msg = eohN + ' encyclopedia ' + (eohN === 1 ? 'entry' : 'entries');
+      } else {
+        msg = textN + (textN === 1 ? ' passage' : ' passages') + ' across all scriptures';
+      }
+      msg += failMsg;
     }
     statusEl.textContent = msg;
   }
@@ -991,6 +1073,19 @@
     else ensureSection(t, section).then(apply);
   }
 
+  function fillEohResultSnippet(card, seq) {
+    if (seq !== ui.search.seq) return;
+    var idx = Number(card.getAttribute('data-eoh'));
+    var entry = eoh && eoh.entries[idx];
+    if (!entry) return;
+    var tokenSet = ui.search.tokenSet;
+    var html = snippetHTML((entry.n ? entry.n + ' ' : '') + (entry.t || ''), tokenSet);
+    if (html === null) html = snippetHTML(entry.w, tokenSet);
+    if (html === null) html = esc(teaser(entry.t || entry.n || '', 170));
+    var snip = card.querySelector('.result-snippet');
+    if (snip) snip.innerHTML = html;
+  }
+
   function renderSearchResults(seq) {
     if (seq !== ui.search.seq) return;
     var el = document.getElementById('searchResults');
@@ -999,15 +1094,45 @@
     var limit = Math.min(ui.search.shown, 300);
     if (!total) { el.innerHTML = ''; return; }
     var html = '';
-    var count = 0;
+    var eohDocs = ui.search.eohDocs || [];
+    var eohN = eohDocs.length;
+    var textN = Math.max(0, total - eohN);
+    // Give the encyclopedia a fair share of the shown results so entries are not
+    // hidden behind a long list of scripture matches.
+    var eohTarget = 0;
+    if (eohN) {
+      if (!textN) eohTarget = Math.min(eohN, limit);
+      else {
+        eohTarget = Math.floor(limit * eohN / total);
+        if (eohTarget < 1) eohTarget = 1;
+        if (eohTarget > eohN) eohTarget = eohN;
+      }
+    }
+    var textTarget = Math.min(textN, limit - eohTarget);
+    eohTarget = Math.min(eohN, limit - textTarget);
+    var eohCount = 0;
+    if (eohTarget && eoh) {
+      for (var ei = 0; ei < eohDocs.length && eohCount < eohTarget; ei++) {
+        var idx = eohDocs[ei];
+        var entry = eoh.entries[idx];
+        if (!entry) continue;
+        html += '<a class="result-card result-eoh" href="#/encyclopedia/eoh/' + idx + '" data-eoh="' + idx + '">' +
+          '<span class="result-src">Encyclopedia of Hinduism</span>' +
+          '<span class="result-top"><span class="result-ref">' + esc(entry.w) + '</span><span class="result-open">Read &rarr;</span></span>' +
+          '<p class="result-snippet">&hellip;</p>' +
+          '</a>';
+        eohCount++;
+      }
+    }
     var scopeIds = ui.search.scopeIds;
-    for (var s = 0; s < scopeIds.length && count < limit; s++) {
+    var textCount = 0;
+    for (var s = 0; s < scopeIds.length && textCount < textTarget; s++) {
       var ti = scopeIds[s];
       var docs = ui.search.byText[ti];
       var meta = ui.search.meta[ti];
       if (!docs || !docs.length || !meta) continue;
       var t = texts[ti];
-      for (var j = 0; j < docs.length && count < limit; j++) {
+      for (var j = 0; j < docs.length && textCount < textTarget; j++) {
         var row = meta.docs[docs[j]];
         if (!row) continue;
         var secId = meta.sections[row[0]];
@@ -1018,15 +1143,17 @@
           '<span class="result-top"><span class="result-ref">' + esc(ref) + '</span><span class="result-open">Open &rarr;</span></span>' +
           '<p class="result-snippet">&hellip;</p>' +
           '</a>';
-        count++;
+        textCount++;
       }
     }
+    var count = eohCount + textCount;
     if (total > limit) {
-      if (limit < 300) html += '<div class="search-more"><button type="button" class="btn btn-ghost" data-action="search-more">Show more results</button><span class="search-more-note">Showing ' + limit + ' of ' + total + '</span></div>';
-      else html += '<p class="search-more-note">Showing the first 300 of ' + total + '. Refine your search to see fewer results.</p>';
+      if (limit < 300) html += '<div class="search-more"><button type="button" class="btn btn-ghost" data-action="search-more">Show more results</button><span class="search-more-note">Showing ' + count + ' of ' + total + '</span></div>';
+      else html += '<p class="search-more-note">Showing the first ' + count + ' of ' + total + '. Refine your search to see fewer results.</p>';
     }
     el.innerHTML = html;
-    Array.prototype.forEach.call(el.querySelectorAll('.result-card'), function (card) { fillResultSnippet(card, seq); });
+    Array.prototype.forEach.call(el.querySelectorAll('.result-card[data-text]'), function (card) { fillResultSnippet(card, seq); });
+    Array.prototype.forEach.call(el.querySelectorAll('.result-card[data-eoh]'), function (card) { fillEohResultSnippet(card, seq); });
   }
 
   /* ---------- routes ---------- */

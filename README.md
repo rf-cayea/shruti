@@ -13,7 +13,7 @@ Shruti is a progressive web app (PWA) for reading and studying Hindu scriptures.
   - Valmiki Ramayana (7 kandas) and Ramcharitmanas, from DharmicData.
   - Mahabharata (18 parvas), from DharmicData.
   - Rigveda, Shukla Yajurveda, Samaveda, and Atharvaveda, from DharmicData.
-- **Scripture search** across every translation and transliteration, with scope filter, highlighted excerpts, and links that jump to the passage.
+- **Search** across every translation and transliteration of the scriptures, and across the Encyclopedia of Hinduism entries, with scope filter, highlighted excerpts, and links that open the passage or entry.
 - **Encyclopedia** with 101 Wikipedia topic articles, and the Encyclopedia of Hinduism (A–Z, loaded on demand).
 - **Sanskrit lexicon** with 98 terms, meanings, and links to Gita verses.
 - **Study tools**: highlights in eight colours, notes, bookmarks, verse and passage selection, share, search and filters on notes and bookmarks, saved reading position, five reading fonts (Lora, Merriweather, Libre Baskerville, Open Sans, and Inter), and a text size control (85% to 145%). Font and text size choices stay on the device.
@@ -68,7 +68,7 @@ data/catalog.json         Metadata, shelves, and section lists for the other cat
 data/texts/<textId>/      One JSON file per section, loaded on demand (Srimad Bhagavatam, Vedas)
 data/eoh.json             Encyclopedia of Hinduism entries (loaded on demand)
 data/eoh-links.json       Lexicon term to Encyclopedia of Hinduism entry
-data/search/<textId>.json Full-text search index, one shard per text
+data/search/<textId>.json Full-text search index, one shard per text, plus data/search/eoh.json for the Encyclopedia of Hinduism
 scripts/                  Python 3 data and maintenance scripts
 .githooks/pre-commit      Stamps sw.js before each commit
 ```
@@ -83,7 +83,7 @@ All scripts use only the Python 3 standard library. Run them from the repository
 | `python3 scripts/build_reference.py` | Builds `data/encyclopedia.json` and `data/lexicon.json`. | Network |
 | `python3 scripts/build_unified_library.py` | Builds `data/catalog.json`, `data/texts/`, `data/eoh.json`, `data/eoh-links.json`, and runs `bundle_offline_library.py`. | Sibling clones: `DharmicData`, `srimad-bhagavatam.github.io`, `eoh-mvc`, `hindu-scripture-app` in the parent folder; Node.js if DharmicData web data is missing |
 | `python3 scripts/bundle_offline_library.py` | Bundles Valmiki Ramayana (7 kandas), Ramcharitmanas, and Mahabharata (18 parvas) into `data/library/` for optional offline download, and removes their per-section files. | None |
-| `python3 scripts/build_search_index.py` | Builds `data/search/` from `library.json` and `data/texts/`. | None |
+| `python3 scripts/build_search_index.py` | Builds `data/search/` from `library.json`, `data/texts/`, bundles, and `data/eoh.json`. | None |
 | `python3 scripts/stamp_sw.py` | Writes the content-hash version into `sw.js`. `--check` exits 1 if it is out of date. | None |
 | `python3 scripts/make_icons.py` | Rebuilds the icons. | None |
 
@@ -198,11 +198,12 @@ The version should match `git show HEAD:sw.js | grep "const VERSION"`. GitHub Pa
 
 ## Search notes and limits
 
-- Search covers the translation and transliteration of every non-heading passage. Devanagari is searchable where it is the main text, such as Ramcharitmanas.
+- Search covers the translation and transliteration of every non-heading passage, and the word, note, and full text of every Encyclopedia of Hinduism entry. Devanagari is searchable where it is the main text, such as Ramcharitmanas.
 - Matching ignores case, accents, and common romanisation variants (`moksha` = `mokṣa`, `Krishna` = `Kṛṣṇa`, `Saraswati` = `Sarasvatī`). Very common words such as "the" and "and" are ignored.
-- Several words must all appear in the same passage. There is no exact-phrase search.
-- The full index is about 24.5 MB, split into 44 shards. Searching one scripture loads one shard; searching all scriptures loads all shards on first use. The service worker caches shards as they are fetched, so later searches work offline.
-- If some shards were never loaded before going offline, the status line says how many scriptures could not load.
+- Several words must all appear in the same passage or encyclopedia entry. There is no exact-phrase search.
+- The **Search in** list has **All scriptures and encyclopedia**, **Encyclopedia of Hinduism**, and each scripture. When both sources match, encyclopedia entries come first, and each source gets a share of the shown results. **Show more results** extends both lists.
+- The index is about 24.5 MB for the 44 scripture shards, plus a 1.1 MB shard for the Encyclopedia of Hinduism. Searching one scripture loads one shard; searching everything loads all scripture shards on first use. Encyclopedia matches also load the Encyclopedia of Hinduism data once. The service worker caches shards and encyclopedia data as they are fetched, so later searches work offline.
+- If some shards were never loaded before going offline, the status line says how many scriptures could not load, and whether the Encyclopedia of Hinduism could not load.
 
 ## Sources and licenses
 

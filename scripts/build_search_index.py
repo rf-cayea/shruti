@@ -9,7 +9,11 @@ Writes one compact shard per text to data/search/<textId>.json. Each shard holds
 Text comes from library.json (Gita, Upanishads), data/library/ bundles (Valmiki
 Ramayana, Ramcharitmanas, Mahabharata), and data/texts/ (the other catalog texts).
 Only non-heading passages with an id are indexed, using the translation text
-plus the transliteration. Folding and stop words must match app.js.
+plus the transliteration.
+
+The Encyclopedia of Hinduism (data/eoh.json) gets one shard, data/search/eoh.json.
+Its docs list holds the entry index for each entry, and its terms index the entry
+word, note, and full text. Folding and stop words must match app.js.
 
 Usage:
     python3 scripts/build_search_index.py
@@ -69,6 +73,18 @@ def encode_postings(docs):
     return base64.b64encode(bytes(buf)).decode("ascii")
 
 
+def add_postings(raw, doc_idx, postings):
+    seen = set()
+    for raw_word in WORD_RE.findall(raw or ""):
+        if raw_word.lower() in STOP_WORDS:
+            continue
+        word = fold(raw_word)
+        if len(word) < 2 or not TOKEN_RE.match(word) or word in seen:
+            continue
+        seen.add(word)
+        postings[word].append(doc_idx)
+
+
 def build_shard(text_id, sections):
     """sections: list of (section_id, passages). Returns shard dict and doc count."""
     sec_ids = []
@@ -86,17 +102,21 @@ def build_shard(text_id, sections):
             doc_idx = len(docs)
             docs.append([si, pid, p.get("label") or "", kind])
             raw = (p.get("text") or "") + " " + (p.get("transliteration") or "")
-            seen = set()
-            for raw_word in WORD_RE.findall(raw):
-                if raw_word.lower() in STOP_WORDS:
-                    continue
-                word = fold(raw_word)
-                if len(word) < 2 or not TOKEN_RE.match(word) or word in seen:
-                    continue
-                seen.add(word)
-                postings[word].append(doc_idx)
+            add_postings(raw, doc_idx, postings)
     terms = {w: encode_postings(ds) for w, ds in sorted(postings.items())}
     return {"v": 1, "sections": sec_ids, "docs": docs, "terms": terms}, len(docs)
+
+
+def build_eoh_shard(entries):
+    """Index the Encyclopedia of Hinduism entries. docs holds entry indexes."""
+    docs = []
+    postings = collections.defaultdict(list)
+    for i, e in enumerate(entries):
+        docs.append(i)
+        raw = " ".join(x for x in (e.get("w"), e.get("n"), e.get("t")) if x)
+        add_postings(raw, i, postings)
+    terms = {w: encode_postings(ds) for w, ds in sorted(postings.items())}
+    return {"v": 1, "docs": docs, "terms": terms}, len(docs)
 
 
 def main():
@@ -132,12 +152,24 @@ def main():
         total_bytes += len(blob.encode("utf-8"))
         total_docs += ndocs
         total_terms += len(shard["terms"])
+
+    eoh_entries = json.loads((ROOT / "data" / "eoh.json").read_text(encoding="utf-8")).get("entries", [])
+    eoh_shard, eoh_docs = build_eoh_shard(eoh_entries)
+    eoh_blob = json.dumps(eoh_shard, ensure_ascii=False, separators=(",", ":"))
+    (OUT_DIR / "eoh.json").write_text(eoh_blob, encoding="utf-8")
+    expected.add("eoh.json")
+    eoh_bytes = len(eoh_blob.encode("utf-8"))
+
     for old in OUT_DIR.glob("*.json"):
         if old.name not in expected:
             old.unlink()
     print(
-        f"search index: {len(texts)} shards, {total_docs} passages, "
+        f"search index: {len(texts)} text shards, {total_docs} passages, "
         f"{total_terms} term entries, {total_bytes / 1048576:.1f} MB"
+    )
+    print(
+        f"encyclopedia shard: {eoh_docs} entries, "
+        f"{len(eoh_shard['terms'])} term entries, {eoh_bytes / 1048576:.1f} MB"
     )
 
 
