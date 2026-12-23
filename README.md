@@ -20,7 +20,7 @@ Shruti is a progressive web app (PWA) for reading and studying Hindu scriptures.
 - **Reading progress**: each scripture tracks the sections you open. When you open a section, it is marked read in the contents list, which scrolls to your current section. The reader shows a progress bar with a counter such as "Verse 47 of 701" and how many sections you have read. Library cards show progress for each started scripture.
 - **Study tools**: highlights in eight colours, notes, bookmarks, verse and passage selection, share, search and filters on notes and bookmarks, saved reading position, five reading fonts (Lora, Merriweather, Libre Baskerville, Open Sans, and Inter), and a text size control (85% to 145%). Font and text size choices stay on the device.
 - **Back up and restore**: click **Export** on the Notes or Bookmarks page to download one JSON file with your highlights, notes, bookmarks, reading progress, settings, and last reading position. Click **Import** to merge a backup file into the current device.
-- **Sanskrit where available**: passages show Sanskrit for the Bhagavad Gita, Valmiki Ramayana, and Isha Upanishad. Use the **Sanskrit** button in the reader to show or hide it. Texts whose main text is already Devanagari, such as Ramcharitmanas, Mahabharata, and the Vedas, show it as the main reading.
+- **Sanskrit where available**: passages show Sanskrit and transliteration for the Bhagavad Gita, Valmiki Ramayana, and all twelve principal Upanishads. Use the **Sanskrit** button in the reader to show or hide Sanskrit, and the **Transliteration** button for IAST. Texts whose main text is already Devanagari, such as Ramcharitmanas, Mahabharata, and the Vedas, show it as the main reading.
 - **Offline use**: app shell, encyclopedia, and visited search data are cached by a service worker. The Bhagavad Gita and twelve Upanishads are always available offline. Downloads are optional: use **Download offline** for Valmiki Ramayana, Ramcharitmanas, or the Mahabharata, and **Save offline** for a section of Srimad Bhagavatam or the Vedas.
 - **Move between sections**: in the reader, press the Left or Right arrow key on a keyboard, or swipe left or right on a touch screen, to go to the previous or next section. Arrow keys do not move between sections while you type in a field or have text selected.
 - **Mobile layout**: the layout fits phone screens, touch controls are larger on small screens, long Sanskrit words wrap, and inputs use 16px text so mobile browsers do not zoom on focus.
@@ -62,7 +62,7 @@ styles.css                All styles
 manifest.webmanifest      PWA manifest
 sw.js                     Service worker (precache, offline cache, update flow)
 icons/                    App icons
-data/library.json         Gita and Upanishads text and metadata (with Isha Sanskrit)
+data/library.json         Gita and Upanishads text and metadata (with Upanishad Sanskrit and IAST)
 fonts/                    Five reading fonts (WOFF2) and their licenses
 data/library/<textId>.<hash>.json  Optional offline bundles: Valmiki Ramayana, Ramcharitmanas, Mahabharata
 data/encyclopedia.json    Wikipedia topic articles
@@ -82,7 +82,7 @@ All scripts use only the Python 3 standard library. Run them from the repository
 
 | Script | What it does | Needs network or other folders |
 | --- | --- | --- |
-| `python3 scripts/build_library.py` | Builds `data/library.json` (Gita and Upanishads, with Isha Sanskrit from `scripts/isha_sanskrit.json`). | Network |
+| `python3 scripts/build_library.py` | Builds `data/library.json` (Gita and Upanishads, with Sanskrit/IAST from `scripts/isha_sanskrit.json` and `scripts/upanishad_sanskrit.json`). | Network |
 | `python3 scripts/build_reference.py` | Builds `data/encyclopedia.json` and `data/lexicon.json`. | Network |
 | `python3 scripts/build_unified_library.py` | Builds `data/catalog.json`, `data/texts/`, `data/eoh.json`, `data/eoh-links.json`, and runs `bundle_offline_library.py`. | Sibling clones: `DharmicData`, `srimad-bhagavatam.github.io`, `eoh-mvc`, `hindu-scripture-app` in the parent folder; Node.js if DharmicData web data is missing |
 | `python3 scripts/bundle_offline_library.py` | Bundles Valmiki Ramayana (7 kandas), Ramcharitmanas, and Mahabharata (18 parvas) into `data/library/` for optional offline download, and removes their per-section files. | None |
@@ -135,7 +135,7 @@ The check fails when `sw.js` does not match the tracked app files and data. To f
 
 ## Offline library and sections
 
-The Bhagavad Gita and the twelve Upanishads always work offline. They are inside `data/library.json`, along with the Isha Upanishad Sanskrit. The reading fonts are also cached by the service worker.
+The Bhagavad Gita and the twelve Upanishads always work offline. They are inside `data/library.json`, along with their Sanskrit and transliteration. The reading fonts are also cached by the service worker.
 
 Valmiki Ramayana, Ramcharitmanas, and the Mahabharata are stored as one bundle per text in `data/library/`. The app does not download them automatically.
 
@@ -205,15 +205,20 @@ The version should match `git show HEAD:sw.js | grep "const VERSION"`. GitHub Pa
 - Matching ignores case, accents, and common romanisation variants (`moksha` = `mokṣa`, `Krishna` = `Kṛṣṇa`, `Saraswati` = `Sarasvatī`). Very common words such as "the" and "and" are ignored outside quotes.
 - Several words must all appear in the same passage or encyclopedia entry, in any order. Put words in double quotes to search for an exact phrase, for example `"action without attachment"`. You can mix quoted phrases and plain words. Punctuation between words is ignored, so `"self realization"` also matches `self-realization`. An unclosed quote is treated as a phrase up to the end of the search.
 - The **Search in** list has **All scriptures and encyclopedia**, **Encyclopedia of Hinduism**, and each scripture. When both sources match, encyclopedia entries come first, and each source gets a share of the shown results. **Show more results** extends both lists.
-- The index is about 35.2 MB for the 44 scripture shards, plus a 3.6 MB shard for the Encyclopedia of Hinduism. Searching one scripture loads one shard; searching everything loads all scripture shards on first use. Encyclopedia matches also load the Encyclopedia of Hinduism data once. The service worker caches shards and encyclopedia data as they are fetched, so later searches work offline.
+- The index is about 35.7 MB for the 44 scripture shards, plus a 3.6 MB shard for the Encyclopedia of Hinduism. Searching one scripture loads one shard; searching everything loads all scripture shards on first use. Encyclopedia matches also load the Encyclopedia of Hinduism data once. The service worker caches shards and encyclopedia data as they are fetched, so later searches work offline.
 - If some shards were never loaded before going offline, the status line says how many scriptures could not load, and whether the Encyclopedia of Hinduism could not load.
 
 ## Sources and licenses
 
 - Bhagavad Gita: Shri Purohit Swami (1935), alternate reading by Swami Sivananda. Public domain.
 - Principal Upanishads: F. Max Müller, Sacred Books of the East (1879, 1884). Public domain.
+- Principal Upanishads Sanskrit and transliteration (Kena, Katha, Prashna, Mundaka, Svetasvatara, Taittiriya, Aitareya, Chandogya, Brihadaranyaka, Kaushitaki, Maitri, and Isha verse 16/transliteration): from `github.com/vedicscriptures/upanishads`, GPL-3.0.
+  - Aitareya: Sanskrit and IAST cover the three Aitareya Upanishad sections (Aranyaka 2, Adhyayas 4-6). The earlier ritual Aranyaka sections and editor introductions remain English only.
+  - Kaushitaki: in Adhyaya 4, imported heading fragments and transliteration notes before the translation remain English only.
+  - Maitri: the first two English paragraphs of Prapathaka 1 are not present in this Sanskrit edition and remain English only. Prapathaka 4/5 passage placement follows Max Müller's chapter numbering.
+  - Chandogya: a few very short English fragments have no matching Sanskrit chunk and remain English only.
 - Srimad Bhagavatam: translation, synonyms, and purports by A.C. Bhaktivedanta Swami Prabhupada, from `srimad-bhagavatam.github.io`.
-- Valmiki Ramayana, Ramcharitmanas, Mahabharata, Rigveda, Shukla Yajurveda, Samaveda (Griffith, 1895), Atharvaveda, and Isha Upanishad Sanskrit: from DharmicData, ODbL.
+- Valmiki Ramayana, Ramcharitmanas, Mahabharata, Rigveda, Shukla Yajurveda, Samaveda (Griffith, 1895), Atharvaveda, and Isha Upanishad Sanskrit (verses 1-15, 17, 18): from DharmicData, ODbL.
 - Reading fonts: Lora, Merriweather, Libre Baskerville, Open Sans, and Inter, SIL Open Font License 1.1 (see `fonts/licenses/`).
 - Encyclopedia topics: Wikipedia, CC BY-SA 4.0, intro extracts trimmed for the app.
 - Encyclopedia of Hinduism: `eoh-mvc`, University of Mysore, entries trimmed for the app.
