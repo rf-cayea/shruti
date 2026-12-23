@@ -4,7 +4,13 @@
 Writes one compact shard per text to data/search/<textId>.json. Each shard holds:
   sections: section ids used by the shard's passages
   docs:     [sectionIndex, passageId, label, kind] for every searchable passage
-  terms:    folded word -> base64 delta-varint list of doc indexes
+  terms:    folded word -> base64 delta-varint positional postings
+
+Each positional posting holds, for every doc that contains the word: the doc
+delta, the number of occurrences, and the position deltas within the doc. Word
+positions count every indexed token in order, including stop words and
+single-letter words, so quoted exact phrases work. Unquoted queries ignore stop
+words in app.js.
 
 Text comes from library.json (Gita, Upanishads), data/library/ bundles (Valmiki
 Ramayana, Ramcharitmanas, Mahabharata), and data/texts/ (the other catalog texts).
@@ -13,7 +19,8 @@ plus the transliteration.
 
 The Encyclopedia of Hinduism (data/eoh.json) gets one shard, data/search/eoh.json.
 Its docs list holds the entry index for each entry, and its terms index the entry
-word, note, and full text. Folding and stop words must match app.js.
+word, note, and full text. Folding, word splitting, and the token rules must
+match app.js.
 
 Usage:
     python3 scripts/build_search_index.py
@@ -59,30 +66,43 @@ def fold(s):
     return out
 
 
-def encode_postings(docs):
-    """Delta-varint encode sorted doc indexes, then base64."""
-    prev = 0
+def encode_postings(records):
+    """Delta-varint encode (doc_idx, positions) records, then base64.
+
+    Each record is doc delta, position count, then position deltas.
+    """
+    prev_doc = 0
     buf = bytearray()
-    for doc in docs:
-        v = doc - prev
-        prev = doc
+
+    def put(v):
         while v >= 0x80:
             buf.append((v & 0x7F) | 0x80)
             v >>= 7
         buf.append(v)
+
+    for doc, positions in records:
+        put(doc - prev_doc)
+        prev_doc = doc
+        put(len(positions))
+        prev_pos = 0
+        for pos in positions:
+            put(pos - prev_pos)
+            prev_pos = pos
     return base64.b64encode(bytes(buf)).decode("ascii")
 
 
 def add_postings(raw, doc_idx, postings):
-    seen = set()
+    """Add every indexed token of raw, with its position, to postings."""
+    positions = collections.defaultdict(list)
+    pos = 0
     for raw_word in WORD_RE.findall(raw or ""):
-        if raw_word.lower() in STOP_WORDS:
-            continue
         word = fold(raw_word)
-        if len(word) < 2 or not TOKEN_RE.match(word) or word in seen:
+        if not word or not TOKEN_RE.match(word):
             continue
-        seen.add(word)
-        postings[word].append(doc_idx)
+        positions[word].append(pos)
+        pos += 1
+    for word, pos_list in positions.items():
+        postings[word].append((doc_idx, pos_list))
 
 
 def build_shard(text_id, sections):
@@ -103,8 +123,8 @@ def build_shard(text_id, sections):
             docs.append([si, pid, p.get("label") or "", kind])
             raw = (p.get("text") or "") + " " + (p.get("transliteration") or "")
             add_postings(raw, doc_idx, postings)
-    terms = {w: encode_postings(ds) for w, ds in sorted(postings.items())}
-    return {"v": 1, "sections": sec_ids, "docs": docs, "terms": terms}, len(docs)
+    terms = {w: encode_postings(recs) for w, recs in sorted(postings.items())}
+    return {"v": 2, "sections": sec_ids, "docs": docs, "terms": terms}, len(docs)
 
 
 def build_eoh_shard(entries):
@@ -115,8 +135,8 @@ def build_eoh_shard(entries):
         docs.append(i)
         raw = " ".join(x for x in (e.get("w"), e.get("n"), e.get("t")) if x)
         add_postings(raw, i, postings)
-    terms = {w: encode_postings(ds) for w, ds in sorted(postings.items())}
-    return {"v": 1, "docs": docs, "terms": terms}, len(docs)
+    terms = {w: encode_postings(recs) for w, recs in sorted(postings.items())}
+    return {"v": 2, "docs": docs, "terms": terms}, len(docs)
 
 
 def main():

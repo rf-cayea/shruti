@@ -13,7 +13,7 @@ Shruti is a progressive web app (PWA) for reading and studying Hindu scriptures.
   - Valmiki Ramayana (7 kandas) and Ramcharitmanas, from DharmicData.
   - Mahabharata (18 parvas), from DharmicData.
   - Rigveda, Shukla Yajurveda, Samaveda, and Atharvaveda, from DharmicData.
-- **Search** across every translation and transliteration of the scriptures, and across the Encyclopedia of Hinduism entries, with scope filter, highlighted excerpts, and links that open the passage or entry.
+- **Search** across every translation and transliteration of the scriptures, and across the Encyclopedia of Hinduism entries, with exact phrase search in double quotes, scope filter, highlighted excerpts, and links that open the passage or entry.
 - **Encyclopedia** with 101 Wikipedia topic articles, and the Encyclopedia of Hinduism (A–Z, loaded on demand).
 - **Sanskrit lexicon** with 98 terms, meanings, and links to Gita verses.
 - **Verse of the day**: the home page shows one verse each day from the Bhagavad Gita and the twelve Upanishads, chosen from the local date. Click **Read in context** to open it in the reader. It works offline because the text comes from `data/library.json`, which is always cached.
@@ -201,10 +201,10 @@ The version should match `git show HEAD:sw.js | grep "const VERSION"`. GitHub Pa
 ## Search notes and limits
 
 - Search covers the translation and transliteration of every non-heading passage, and the word, note, and full text of every Encyclopedia of Hinduism entry. Devanagari is searchable where it is the main text, such as Ramcharitmanas.
-- Matching ignores case, accents, and common romanisation variants (`moksha` = `mokṣa`, `Krishna` = `Kṛṣṇa`, `Saraswati` = `Sarasvatī`). Very common words such as "the" and "and" are ignored.
-- Several words must all appear in the same passage or encyclopedia entry. There is no exact-phrase search.
+- Matching ignores case, accents, and common romanisation variants (`moksha` = `mokṣa`, `Krishna` = `Kṛṣṇa`, `Saraswati` = `Sarasvatī`). Very common words such as "the" and "and" are ignored outside quotes.
+- Several words must all appear in the same passage or encyclopedia entry, in any order. Put words in double quotes to search for an exact phrase, for example `"action without attachment"`. You can mix quoted phrases and plain words. Punctuation between words is ignored, so `"self realization"` also matches `self-realization`. An unclosed quote is treated as a phrase up to the end of the search.
 - The **Search in** list has **All scriptures and encyclopedia**, **Encyclopedia of Hinduism**, and each scripture. When both sources match, encyclopedia entries come first, and each source gets a share of the shown results. **Show more results** extends both lists.
-- The index is about 24.5 MB for the 44 scripture shards, plus a 1.1 MB shard for the Encyclopedia of Hinduism. Searching one scripture loads one shard; searching everything loads all scripture shards on first use. Encyclopedia matches also load the Encyclopedia of Hinduism data once. The service worker caches shards and encyclopedia data as they are fetched, so later searches work offline.
+- The index is about 35.2 MB for the 44 scripture shards, plus a 3.6 MB shard for the Encyclopedia of Hinduism. Searching one scripture loads one shard; searching everything loads all scripture shards on first use. Encyclopedia matches also load the Encyclopedia of Hinduism data once. The service worker caches shards and encyclopedia data as they are fetched, so later searches work offline.
 - If some shards were never loaded before going offline, the status line says how many scriptures could not load, and whether the Encyclopedia of Hinduism could not load.
 
 ## Sources and licenses

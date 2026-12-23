@@ -59,7 +59,7 @@
     lexFilter: { q: '', cat: 'all' },
     eohFilter: { q: '', letter: 'A' },
     search: {
-      q: '', scope: 'all', tokens: [], tokenSet: {}, seq: 0,
+      q: '', scope: 'all', tokens: [], tokenSet: {}, phrases: [], seq: 0,
       byText: {}, meta: {}, total: 0, shown: 60, loading: false,
       failed: 0, scopeIds: [], doneCount: 0,
       eohDocs: null, eohMeta: null, eohFailed: false
@@ -713,17 +713,67 @@
   var SEARCH_WORD_RE = /[A-Za-z0-9\u00C0-\u024F\u1E00-\u1EFF\u0900-\u097F]+/g;
   var SNIPPET_WORD_RE = /[A-Za-z0-9\u00C0-\u024F\u1E00-\u1EFF\u0900-\u097F]+/g;
 
-  function queryTokens(q) {
+  var SEARCH_TOKEN_RE = /^(?:[a-z0-9]+|[\u0900-\u097f]+)$/;
+
+  // Keep in sync with add_postings() in scripts/build_search_index.py.
+  function phraseTokens(s) {
     var out = [];
-    var found = String(q || '').match(SEARCH_WORD_RE) || [];
+    var found = String(s || '').match(SEARCH_WORD_RE) || [];
     found.forEach(function (raw) {
-      if (SEARCH_STOP[raw.toLowerCase()]) return;
       var w = fold(raw);
-      if (w.length < 2) return;
-      if (!/^(?:[a-z0-9]+|[\u0900-\u097f]+)$/.test(w)) return;
-      if (out.indexOf(w) === -1) out.push(w);
+      if (!w || !SEARCH_TOKEN_RE.test(w)) return;
+      out.push(w);
     });
     return out;
+  }
+
+  function parseSearchQuery(q) {
+    var terms = [];
+    var phrases = [];
+    var phraseSeen = {};
+    function addTerm(raw) {
+      if (SEARCH_STOP[raw.toLowerCase()]) return;
+      var w = fold(raw);
+      if (w.length < 2 || !SEARCH_TOKEN_RE.test(w)) return;
+      if (terms.indexOf(w) === -1) terms.push(w);
+    }
+    function addPhrase(text) {
+      var toks = phraseTokens(text);
+      if (!toks.length) return;
+      var key = toks.join(' ');
+      if (phraseSeen[key]) return;
+      phraseSeen[key] = 1;
+      phrases.push(toks);
+    }
+    var text = String(q || '');
+    var plain = '';
+    var inQuote = false;
+    var buf = '';
+    for (var i = 0; i < text.length; i++) {
+      var ch = text.charAt(i);
+      if (ch === '"' || ch === '\u201C' || ch === '\u201D') {
+        if (inQuote) {
+          addPhrase(buf);
+          buf = '';
+          inQuote = false;
+        } else {
+          var found = plain.match(SEARCH_WORD_RE) || [];
+          found.forEach(addTerm);
+          plain = '';
+          inQuote = true;
+        }
+      } else if (inQuote) {
+        buf += ch;
+      } else {
+        plain += ch;
+      }
+    }
+    if (inQuote) addPhrase(buf);
+    else {
+      var rest = plain.match(SEARCH_WORD_RE) || [];
+      rest.forEach(addTerm);
+    }
+    return { terms: terms, phrases: phrases };
   }
 
   function loadSearchShard(textId) {
@@ -735,14 +785,36 @@
     return searchShards[textId];
   }
 
+  // Decode positional postings: doc delta, position count, position deltas.
+  // Keep in sync with encode_postings() in scripts/build_search_index.py.
   function decodePostings(b64) {
     var bin = atob(b64);
-    var out = [], v = 0, shift = 0, prev = 0;
-    for (var i = 0; i < bin.length; i++) {
-      var b = bin.charCodeAt(i);
-      v |= (b & 0x7f) << shift;
-      if (b & 0x80) shift += 7;
-      else { prev += v; out.push(prev); v = 0; shift = 0; }
+    var out = [], i = 0, prevDoc = 0;
+    function readVar() {
+      var v = 0, shift = 0, b;
+      do {
+        if (i >= bin.length) return null;
+        b = bin.charCodeAt(i++);
+        v |= (b & 0x7f) << shift;
+        shift += 7;
+      } while (b & 0x80);
+      return v;
+    }
+    while (i < bin.length) {
+      var dd = readVar();
+      if (dd === null) break;
+      var doc = prevDoc + dd;
+      prevDoc = doc;
+      var count = readVar();
+      if (count === null) break;
+      var positions = [], prevPos = 0;
+      for (var j = 0; j < count; j++) {
+        var pd = readVar();
+        if (pd === null) break;
+        prevPos += pd;
+        positions.push(prevPos);
+      }
+      out.push({ doc: doc, positions: positions });
     }
     return out;
   }
@@ -761,6 +833,88 @@
     return res;
   }
 
+  function sortedHas(list, value) {
+    var lo = 0, hi = list.length - 1;
+    while (lo <= hi) {
+      var mid = (lo + hi) >> 1;
+      var x = list[mid];
+      if (x === value) return true;
+      if (x < value) lo = mid + 1;
+      else hi = mid - 1;
+    }
+    return false;
+  }
+
+  function matchShard(shard, parsed) {
+    if (!shard || !shard.terms) return [];
+    var cache = {};
+    function records(word) {
+      if (Object.prototype.hasOwnProperty.call(cache, word)) return cache[word];
+      var enc = shard.terms[word];
+      cache[word] = enc ? decodePostings(enc) : null;
+      return cache[word];
+    }
+    function docsForPhrase(phrase) {
+      var lists = [], counts = [];
+      for (var i = 0; i < phrase.length; i++) {
+        var recs = records(phrase[i]);
+        if (!recs || !recs.length) return [];
+        lists.push(recs);
+        var occ = 0;
+        for (var r = 0; r < recs.length; r++) occ += recs[r].positions.length;
+        counts.push(occ);
+      }
+      if (phrase.length === 1) {
+        return lists[0].map(function (rec) { return rec.doc; });
+      }
+      var docLists = lists.map(function (recs) {
+        return recs.map(function (rec) { return rec.doc; });
+      });
+      var candidates = intersectLists(docLists);
+      if (!candidates.length) return [];
+      var maps = lists.map(function (recs) {
+        var m = Object.create(null);
+        for (var i = 0; i < recs.length; i++) m[recs[i].doc] = recs[i].positions;
+        return m;
+      });
+      var anchor = 0;
+      for (var a = 1; a < counts.length; a++) if (counts[a] < counts[anchor]) anchor = a;
+      var out = [];
+      for (var c = 0; c < candidates.length; c++) {
+        var doc = candidates[c];
+        var poses = maps[anchor][doc];
+        if (!poses) continue;
+        for (var pi = 0; pi < poses.length; pi++) {
+          var startPos = poses[pi] - anchor;
+          if (startPos < 0) continue;
+          var ok = true;
+          for (var j = 0; j < phrase.length; j++) {
+            if (j === anchor) continue;
+            var other = maps[j][doc];
+            if (!other || !sortedHas(other, startPos + j)) { ok = false; break; }
+          }
+          if (ok) { out.push(doc); break; }
+        }
+      }
+      return out;
+    }
+    var lists = [];
+    for (var t = 0; t < parsed.terms.length; t++) {
+      var recs = records(parsed.terms[t]);
+      if (!recs || !recs.length) return [];
+      var docs = [];
+      for (var i = 0; i < recs.length; i++) docs.push(recs[i].doc);
+      lists.push(docs);
+    }
+    for (var p = 0; p < parsed.phrases.length; p++) {
+      var phraseDocs = docsForPhrase(parsed.phrases[p]);
+      if (!phraseDocs.length) return [];
+      lists.push(phraseDocs);
+    }
+    if (!lists.length) return [];
+    return lists.length === 1 ? lists[0] : intersectLists(lists);
+  }
+
   function searchKindWord(kind) {
     return kind === 'verse' ? 'Verse' : (kind === 'purport' ? 'Purport' : 'Passage');
   }
@@ -776,11 +930,11 @@
 
   function searchHintHTML(q) {
     if (q) {
-      return '<div class="search-hint"><p>Type at least one word that is not a common word like &ldquo;the&rdquo; or &ldquo;and&rdquo;.</p></div>';
+      return '<div class="search-hint"><p>Type a word, or put a phrase in double quotes like &ldquo;action without attachment&rdquo;. Common words such as &ldquo;the&rdquo; and &ldquo;and&rdquo; are skipped outside quotes.</p></div>';
     }
     return '<div class="search-hint">' +
       '<p>Type a word to search every scripture and the Encyclopedia of Hinduism at once. Each result shows a short excerpt and opens the passage or encyclopedia entry.</p>' +
-      '<p class="search-tips">Tips: punctuation and accents are ignored, so <em>moksha</em> finds <em>mokṣa</em>. Several words must all appear in the same passage or entry. Sanskrit words are matched by their transliteration, and Devanagari text like <span lang="hi">राम</span> works too.</p>' +
+      '<p class="search-tips">Tips: punctuation and accents are ignored, so <em>moksha</em> finds <em>mokṣa</em>. Several words must all appear in the same passage or entry. Put a phrase in double quotes to find the exact words in order, like <em>&ldquo;action without attachment&rdquo;</em>. Sanskrit words are matched by their transliteration, and Devanagari text like <span lang="hi">राम</span> works too.</p>' +
       '</div>';
   }
 
@@ -808,6 +962,7 @@
     ui.search.failed = 0;
     ui.search.tokens = [];
     ui.search.tokenSet = {};
+    ui.search.phrases = [];
     ui.search.eohDocs = null;
     ui.search.eohMeta = null;
     ui.search.eohFailed = false;
@@ -839,11 +994,14 @@
     if (!resultsEl || !statusEl) return;
     var seq = ++ui.search.seq;
     var q = ui.search.q.trim();
-    var tokens = queryTokens(q);
+    var parsed = parseSearchQuery(q);
+    var tokens = parsed.terms;
+    var phrases = parsed.phrases;
     var tokenSet = {};
     tokens.forEach(function (t) { tokenSet[t] = 1; });
     ui.search.tokens = tokens;
     ui.search.tokenSet = tokenSet;
+    ui.search.phrases = phrases;
     ui.search.byText = {};
     ui.search.meta = {};
     ui.search.total = 0;
@@ -854,7 +1012,7 @@
     ui.search.eohMeta = null;
     ui.search.eohFailed = false;
     syncSearchURL();
-    if (!tokens.length) {
+    if (!tokens.length && !phrases.length) {
       resultsEl.innerHTML = searchHintHTML(q);
       statusEl.textContent = '';
       return;
@@ -899,16 +1057,8 @@
           ui.search.failed++;
         } else {
           ui.search.meta[ti] = shard;
-          var lists = [];
-          for (var k = 0; k < tokens.length; k++) {
-            var enc = shard.terms && shard.terms[tokens[k]];
-            if (!enc) { lists = null; break; }
-            lists.push(decodePostings(enc));
-          }
-          if (lists && lists.length) {
-            var docs = lists.length === 1 ? lists[0] : intersectLists(lists);
-            if (docs.length) { byText[ti] = docs; total += docs.length; }
-          }
+          var docs = matchShard(shard, parsed);
+          if (docs.length) { byText[ti] = docs; total += docs.length; }
         }
         ui.search.total = total;
         statusEl.textContent = 'Searching ' + ui.search.doneCount + ' of ' + sourceCount + ' sources…';
@@ -923,13 +1073,7 @@
         if (!shard) {
           res = { failed: true };
         } else {
-          var lists = [];
-          for (var k = 0; k < tokens.length; k++) {
-            var enc = shard.terms && shard.terms[tokens[k]];
-            if (!enc) { lists = null; break; }
-            lists.push(decodePostings(enc));
-          }
-          var docs = lists && lists.length ? (lists.length === 1 ? lists[0] : intersectLists(lists)) : [];
+          var docs = matchShard(shard, parsed);
           if (!docs.length) {
             res = { shard: shard, docs: [] };
           } else {
@@ -994,7 +1138,9 @@
       } else {
         msg = 'No results match \u201c' + q + '\u201d' +
           (scope === 'eoh' ? ' in the Encyclopedia of Hinduism' : (scoped ? ' in ' + scoped.title : '')) +
-          '. Try fewer words or check the spelling.' + failMsg;
+          (ui.search.phrases.length
+            ? '. Try fewer words, remove the quotes, or check the spelling.'
+            : '. Try fewer words or check the spelling.') + failMsg;
       }
     } else {
       if (scope === 'eoh') {
@@ -1014,17 +1160,40 @@
     statusEl.textContent = msg;
   }
 
-  function snippetHasToken(tokenSet, word) {
-    return Object.prototype.hasOwnProperty.call(tokenSet, fold(word));
-  }
-
-  function snippetHTML(original, tokenSet) {
+  function snippetHTML(original, query) {
     original = String(original || '').replace(/\s+/g, ' ').trim();
     if (!original) return null;
+    var words = [], m;
     var re = new RegExp(SNIPPET_WORD_RE.source, 'g');
-    var m, first = -1, last = -1;
     while ((m = re.exec(original))) {
-      if (snippetHasToken(tokenSet, m[0])) { if (first < 0) first = m.index; last = m.index + m[0].length; }
+      words.push({ start: m.index, end: m.index + m[0].length, fold: fold(m[0]) });
+    }
+    if (!words.length) return null;
+    var tokenSet = query.tokenSet || {};
+    var phrases = query.phrases || [];
+    var active = new Array(words.length);
+    for (var i = 0; i < words.length; i++) {
+      if (Object.prototype.hasOwnProperty.call(tokenSet, words[i].fold)) active[i] = true;
+    }
+    for (var pi = 0; pi < phrases.length; pi++) {
+      var phrase = phrases[pi];
+      if (!phrase.length || phrase.length > words.length) continue;
+      for (var wi = 0; wi + phrase.length <= words.length; wi++) {
+        var ok = true;
+        for (var pj = 0; pj < phrase.length; pj++) {
+          if (words[wi + pj].fold !== phrase[pj]) { ok = false; break; }
+        }
+        if (ok) {
+          for (var pk = 0; pk < phrase.length; pk++) active[wi + pk] = true;
+        }
+      }
+    }
+    var first = -1, last = -1;
+    for (var ai = 0; ai < words.length; ai++) {
+      if (active[ai]) {
+        if (first < 0) first = words[ai].start;
+        last = words[ai].end;
+      }
     }
     if (first < 0) return null;
     var start = 0, end = original.length;
@@ -1034,17 +1203,16 @@
       if (start > 0) { var sp = original.indexOf(' ', start); if (sp !== -1 && sp < first) start = sp + 1; }
       if (end < original.length) { var sp2 = original.lastIndexOf(' ', end); if (sp2 > last) end = sp2; }
     }
-    var slice = original.slice(start, end);
     var out = start > 0 ? '&hellip;' : '';
-    var pos = 0, mm;
-    re.lastIndex = 0;
-    while ((mm = re.exec(slice))) {
-      out += esc(slice.slice(pos, mm.index));
-      if (snippetHasToken(tokenSet, mm[0])) out += '<mark>' + esc(mm[0]) + '</mark>';
-      else out += esc(mm[0]);
-      pos = mm.index + mm[0].length;
+    var pos = start;
+    for (var r = 0; r < words.length; r++) {
+      var w = words[r];
+      if (w.start < start || w.end > end) continue;
+      out += esc(original.slice(pos, w.start));
+      out += active[r] ? '<mark>' + esc(original.slice(w.start, w.end)) + '</mark>' : esc(original.slice(w.start, w.end));
+      pos = w.end;
     }
-    out += esc(slice.slice(pos));
+    out += esc(original.slice(pos, end));
     if (end < original.length) out += '&hellip;';
     return out;
   }
@@ -1062,9 +1230,8 @@
       if (seq !== ui.search.seq || !card.isConnected) return;
       var p = (section.passages || []).find(function (x) { return x.id === pid; });
       if (!p) return;
-      var tokenSet = ui.search.tokenSet;
-      var html = snippetHTML(p.text, tokenSet);
-      if (html === null) html = snippetHTML(p.transliteration, tokenSet);
+      var html = snippetHTML(p.text, ui.search);
+      if (html === null) html = snippetHTML(p.transliteration, ui.search);
       if (html === null) html = esc(teaser(p.text || '', 170));
       var snip = card.querySelector('.result-snippet');
       if (snip) snip.innerHTML = html;
@@ -1078,9 +1245,8 @@
     var idx = Number(card.getAttribute('data-eoh'));
     var entry = eoh && eoh.entries[idx];
     if (!entry) return;
-    var tokenSet = ui.search.tokenSet;
-    var html = snippetHTML((entry.n ? entry.n + ' ' : '') + (entry.t || ''), tokenSet);
-    if (html === null) html = snippetHTML(entry.w, tokenSet);
+    var html = snippetHTML((entry.n ? entry.n + ' ' : '') + (entry.t || ''), ui.search);
+    if (html === null) html = snippetHTML(entry.w, ui.search);
     if (html === null) html = esc(teaser(entry.t || entry.n || '', 170));
     var snip = card.querySelector('.result-snippet');
     if (snip) snip.innerHTML = html;
