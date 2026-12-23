@@ -20,6 +20,7 @@ Shruti is a progressive web app (PWA) for reading and studying Hindu scriptures.
 - **Back up and restore**: click **Export** on the Notes or Bookmarks page to download one JSON file with your highlights, notes, bookmarks, settings, and last reading position. Click **Import** to merge a backup file into the current device.
 - **Sanskrit where available**: passages show Sanskrit for the Bhagavad Gita, Valmiki Ramayana, and Isha Upanishad. Use the **Sanskrit** button in the reader to show or hide it. Texts whose main text is already Devanagari, such as Ramcharitmanas, Mahabharata, and the Vedas, show it as the main reading.
 - **Offline use**: app shell, encyclopedia, and visited search data are cached by a service worker. The Bhagavad Gita and twelve Upanishads are always available offline. Downloads are optional: use **Download offline** for Valmiki Ramayana, Ramcharitmanas, or the Mahabharata, and **Save offline** for a section of Srimad Bhagavatam or the Vedas.
+- **Move between sections**: in the reader, press the Left or Right arrow key on a keyboard, or swipe left or right on a touch screen, to go to the previous or next section. Arrow keys do not move between sections while you type in a field or have text selected.
 - **Mobile layout**: the layout fits phone screens, touch controls are larger on small screens, long Sanskrit words wrap, and inputs use 16px text so mobile browsers do not zoom on focus.
 - **Update prompt**: when a new service worker is ready, a small bar shows a Reload button.
 

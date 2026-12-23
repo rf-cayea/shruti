@@ -1199,6 +1199,73 @@
     else location.hash = hash;
   }
 
+  /* ---------- section navigation (arrow keys, swipe) ---------- */
+
+  function readerSectionInfo() {
+    var route = parseRoute();
+    if (route.name !== 'reader') return null;
+    var text = getText(route.textId);
+    if (!text || !text.sections || !text.sections.length) return null;
+    var section = null;
+    if (route.sectionId) section = text.sections.find(function (s) { return s.id === route.sectionId; }) || null;
+    if (!section && marks.lastRead && marks.lastRead.textId === text.id) {
+      section = text.sections.find(function (s) { return s.id === marks.lastRead.sectionId; }) || null;
+    }
+    if (!section) section = text.sections[0];
+    return { text: text, index: text.sections.indexOf(section) };
+  }
+
+  function goToSection(delta) {
+    if (ui.sidebarOpen || ui.popover || !toolbar.hidden || ui.composer) return false;
+    var info = readerSectionInfo();
+    if (!info || info.index < 0) return false;
+    var next = info.index + delta;
+    if (next < 0 || next >= info.text.sections.length) return false;
+    var sel = window.getSelection();
+    if (sel && !sel.isCollapsed) return false;
+    navigate(linkRead(info.text.id, info.text.sections[next].id));
+    return true;
+  }
+
+  var swipe = null;
+
+  function onReaderTouchStart(e) {
+    swipe = null;
+    if (!e.touches || e.touches.length !== 1) return;
+    if (parseRoute().name !== 'reader') return;
+    if (ui.sidebarOpen || ui.popover || !toolbar.hidden || ui.composer) return;
+    var target = e.target;
+    if (target && target.closest && target.closest('input, textarea, select, button, a, label, #toolbar, #popover, #sidebar')) return;
+    var t = e.touches[0];
+    swipe = { x: t.clientX, y: t.clientY, time: Date.now(), id: t.identifier, locked: false };
+  }
+
+  function onReaderTouchMove(e) {
+    if (!swipe) return;
+    var t = e.touches && e.touches[0];
+    if (!t || t.identifier !== swipe.id) return;
+    var dx = t.clientX - swipe.x;
+    var dy = t.clientY - swipe.y;
+    if (!swipe.locked) {
+      if (Math.abs(dx) < 14 && Math.abs(dy) < 14) return;
+      if (Math.abs(dy) >= Math.abs(dx)) { swipe = null; return; }
+      swipe.locked = true;
+    }
+  }
+
+  function onReaderTouchEnd(e) {
+    if (!swipe) return;
+    var s = swipe;
+    swipe = null;
+    var t = e.changedTouches && e.changedTouches[0];
+    if (!t || t.identifier !== s.id) return;
+    var dx = t.clientX - s.x;
+    var dy = t.clientY - s.y;
+    if (Date.now() - s.time > 900) return;
+    if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.6) return;
+    goToSection(dx < 0 ? 1 : -1);
+  }
+
   /* ---------- header ---------- */
 
   function updateHeader(route) {
@@ -2827,6 +2894,12 @@
         saveComposer(key);
       }
     }
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.repeat) return;
+      var target = e.target;
+      if (target && target.closest && target.closest('input, textarea, select, [contenteditable]')) return;
+      if (goToSection(e.key === 'ArrowLeft' ? -1 : 1)) e.preventDefault();
+    }
   }
 
   function onViewInput(e) {
@@ -2899,6 +2972,10 @@
     document.addEventListener('pointerdown', onDocPointerDown, true);
     document.addEventListener('pointerup', onDocPointerUp);
     document.addEventListener('touchstart', function () { scheduleSelUpdate(120); }, { passive: true });
+    document.addEventListener('touchstart', onReaderTouchStart, { passive: true });
+    document.addEventListener('touchmove', onReaderTouchMove, { passive: true });
+    document.addEventListener('touchend', onReaderTouchEnd, { passive: true });
+    document.addEventListener('touchcancel', function () { swipe = null; }, { passive: true });
     document.addEventListener('keyup', function (e) {
       if (e.shiftKey || /^(Shift|Arrow|Home|End|Page)/.test(e.key)) scheduleSelUpdate(10);
     });
