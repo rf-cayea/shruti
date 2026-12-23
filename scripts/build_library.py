@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Build data/library.json for the Shruti study PWA.
 
-Sources (both public domain):
+Sources:
   * Bhagavad Gita - Shri Purohit Swami (1935), fallback Swami Sivananda,
     via https://chiragmirani.github.io/gita-quotes/data.json
   * The Principal Upanishads - F. Max Muller (SBE 1 & 15, 1879/1884),
     via https://dharmasthan.in/books/principal-upanishads
+  * Isha Upanishad Sanskrit - scripts/isha_sanskrit.json
+    (DharmicData / IIT Kanpur, ODbL)
 """
 import json
 import re
@@ -15,6 +17,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "data" / "library.json"
+ISHA_SANSKRIT = ROOT / "scripts" / "isha_sanskrit.json"
 
 GITA_URL = "https://chiragmirani.github.io/gita-quotes/data.json"
 DHARM_BOOK = "https://dharmasthan.in/api/books/principal-upanishads"
@@ -193,8 +196,52 @@ def build_upanishads():
     return texts
 
 
+def add_isha_sanskrit(texts):
+    """Add the available Isha Upanishad Sanskrit verses to the English passages."""
+    text = next((t for t in texts if t.get("id") == "isha-upanishad"), None)
+    if not text or not ISHA_SANSKRIT.exists():
+        return
+    raw = json.loads(ISHA_SANSKRIT.read_text(encoding="utf-8")).get("verses", [])
+    dev_digits = str.maketrans("\u0966\u0967\u0968\u0969\u096a\u096b\u096c\u096d\u096e\u096f", "0123456789")
+    by_num = {}
+    for v in raw:
+        try:
+            num = int(str(v.get("n", "")).translate(dev_digits))
+        except ValueError:
+            continue
+        by_num[num] = (v.get("text") or "").strip()
+    v4 = [line.strip() for line in by_num.get(4, "").splitlines() if line.strip()]
+    # Max Muller numbers some Isha passages differently from the Sanskrit source.
+    source_for_label = {15: 17, 16: None, 17: 15, 18: 16}
+    used4 = 0
+    added = 0
+    for section in text.get("sections", []):
+        for p in section.get("passages", []):
+            label = p.get("label")
+            if not label or not label.isdigit():
+                continue
+            num = int(label)
+            sa = ""
+            if num == 4:
+                if used4 < len(v4):
+                    sa = v4[used4]
+                used4 += 1
+            else:
+                src = source_for_label.get(num, num)
+                sa = by_num.get(src, "") if src is not None else ""
+            p.pop("sanskrit", None)
+            if sa:
+                p["sanskrit"] = sa
+                added += 1
+    if added:
+        text["hasSanskrit"] = True
+        text["license"] = "English translation: public domain (F. Max Muller, Sacred Books of the East). Sanskrit text: ODbL (DharmicData)."
+        text["source"] = "dharmasthan.in/books/principal-upanishads (Sacred Books of the East, vols. 1 & 15) \u00b7 Sanskrit from DharmicData (IIT Kanpur)"
+
+
 def main():
     texts = [build_gita()] + build_upanishads()
+    add_isha_sanskrit(texts)
     library = {"texts": texts}
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(json.dumps(library, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")

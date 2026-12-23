@@ -5,9 +5,20 @@
   var STORE_KEY = 'shruti.v1';
   var COLORS = [
     { id: 'yellow', label: 'Yellow' },
+    { id: 'orange', label: 'Orange' },
     { id: 'green', label: 'Green' },
+    { id: 'teal', label: 'Teal' },
     { id: 'blue', label: 'Blue' },
-    { id: 'pink', label: 'Pink' }
+    { id: 'purple', label: 'Purple' },
+    { id: 'pink', label: 'Pink' },
+    { id: 'red', label: 'Red' }
+  ];
+  var FONTS = [
+    { id: 'lora', label: 'Lora' },
+    { id: 'merriweather', label: 'Merriweather' },
+    { id: 'libre-baskerville', label: 'Libre Baskerville' },
+    { id: 'open-sans', label: 'Open Sans' },
+    { id: 'inter', label: 'Inter' }
   ];
 
   var library = null;
@@ -111,7 +122,7 @@
       highlights: {},
       notes: {},
       bookmarks: {},
-      prefs: { sanskrit: true, translit: false, alt: false },
+      prefs: { sanskrit: true, translit: false, alt: false, font: 'lora' },
       lastRead: null
     };
   }
@@ -127,6 +138,7 @@
         base.notes = data.notes && typeof data.notes === 'object' ? data.notes : {};
         base.bookmarks = data.bookmarks && typeof data.bookmarks === 'object' ? data.bookmarks : {};
         base.prefs = Object.assign(base.prefs, data.prefs || {});
+        if (!FONTS.some(function (f) { return f.id === base.prefs.font; })) base.prefs.font = FONTS[0].id;
         base.lastRead = data.lastRead || null;
       }
     } catch (e) { /* storage blocked or corrupt: start fresh */ }
@@ -135,6 +147,12 @@
 
   function saveMarks() {
     try { localStorage.setItem(STORE_KEY, JSON.stringify(marks)); } catch (e) { /* quota or private mode */ }
+  }
+
+  function applyReadingFont() {
+    var font = marks && marks.prefs && marks.prefs.font;
+    if (!FONTS.some(function (f) { return f.id === font; })) font = FONTS[0].id;
+    document.documentElement.setAttribute('data-reading-font', font);
   }
 
   function totalMarks() {
@@ -1035,10 +1053,10 @@
     var html = '<article class="passage' + (selected ? ' is-selected' : '') + '" data-key="' + attr(key) + '" data-passage="' + attr(p.id) + '">';
     if (p.label) html += '<div class="passage-label">' + labelPrefix + ' ' + esc(p.label) + '</div>';
     html += '<div class="passage-text"' + mainLang + '>' + highlightHTML(p.text, ranges) + '</div>';
-    if (text.hasSanskrit && marks.prefs.sanskrit && p.sanskrit) {
+    if (marks.prefs.sanskrit && p.sanskrit) {
       html += '<div class="passage-sanskrit" lang="sa">' + esc(p.sanskrit).replace(/\n/g, '<br>') + '</div>';
     }
-    if ((text.hasSanskrit || text.hasTranslit) && marks.prefs.translit && p.transliteration) {
+    if (marks.prefs.translit && p.transliteration) {
       html += '<div class="passage-translit">' + esc(p.transliteration).replace(/\n/g, '<br>') + '</div>';
     }
     if ((text.altLabel || text.secondTranslator) && marks.prefs.alt && p.alt) {
@@ -1118,9 +1136,11 @@
       '<h1>' + esc(section.title) + '</h1>' +
       (section.subtitle ? '<p class="section-sub">' + esc(section.subtitle) + '</p>' : '') + '</header>';
 
+    var sectionSanskrit = section.passages.some(function (p) { return !!p.sanskrit; });
+    var sectionTranslit = section.passages.some(function (p) { return !!p.transliteration; });
     var prefs = [];
-    if (text.hasSanskrit) prefs.push({ id: 'sanskrit', label: 'Sanskrit' });
-    if (text.hasSanskrit || text.hasTranslit) prefs.push({ id: 'translit', label: 'Transliteration' });
+    if (text.hasSanskrit || sectionSanskrit) prefs.push({ id: 'sanskrit', label: 'Sanskrit' });
+    if (text.hasTranslit || sectionTranslit) prefs.push({ id: 'translit', label: 'Transliteration' });
     if (text.altLabel || text.secondTranslator) prefs.push({ id: 'alt', label: text.altLabel || 'Second translation' });
     var tools = '';
     if (prefs.length) {
@@ -1130,6 +1150,12 @@
       });
       tools += '</div>';
     }
+    var currentFont = FONTS.some(function (f) { return f.id === marks.prefs.font; }) ? marks.prefs.font : FONTS[0].id;
+    tools += '<label class="font-field"><span class="prefs-label">Reading font</span>' +
+      '<select id="fontSelect" aria-label="Reading font">' +
+      FONTS.map(function (f) {
+        return '<option value="' + attr(f.id) + '"' + (f.id === currentFont ? ' selected' : '') + '>' + esc(f.label) + '</option>';
+      }).join('') + '</select></label>';
     if (offlineSupported()) {
       if (bundleRel) {
         tools += '<div class="offline-ctl">' +
@@ -2477,6 +2503,13 @@
       ui.search.scope = e.target.value;
       clearTimeout(searchTimer);
       runSearch();
+    } else if (e.target.id === 'fontSelect') {
+      var font = e.target.value;
+      if (FONTS.some(function (f) { return f.id === font; })) {
+        marks.prefs.font = font;
+        saveMarks();
+        applyReadingFont();
+      }
     }
   }
 
@@ -2578,6 +2611,7 @@
 
   async function init() {
     marks = loadMarks();
+    applyReadingFont();
     try {
       var res = await Promise.all([
         fetch('data/library.json'),

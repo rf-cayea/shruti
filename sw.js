@@ -1,5 +1,5 @@
 /* Shruti service worker: keeps the app shell and scripture data available offline. */
-const VERSION = 'shruti-b962f4b6a3a9';
+const VERSION = 'shruti-5c97ed37db9c';
 const OFFLINE_CACHE = 'shruti-offline';
 // Bundled texts are stored here only when the user clicks Download offline.
 const LIBRARY_CACHE = 'shruti-downloads';
@@ -17,6 +17,11 @@ const PRECACHE = [
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/icon-maskable-512.png',
+  './fonts/lora-400.woff2',
+  './fonts/merriweather-400.woff2',
+  './fonts/libre-baskerville-400.woff2',
+  './fonts/open-sans-400.woff2',
+  './fonts/inter-400.woff2',
 ];
 
 self.addEventListener('install', (event) => {

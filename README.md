@@ -16,7 +16,8 @@ Shruti is a progressive web app (PWA) for reading and studying Hindu scriptures.
 - **Scripture search** across every translation and transliteration, with scope filter, highlighted excerpts, and links that jump to the passage.
 - **Encyclopedia** with 101 Wikipedia topic articles, and the Encyclopedia of Hinduism (A–Z, loaded on demand).
 - **Sanskrit lexicon** with 98 terms, meanings, and links to Gita verses.
-- **Study tools**: highlights in four colours, notes, bookmarks, verse and passage selection, share, search and filters on notes and bookmarks, and saved reading position.
+- **Study tools**: highlights in eight colours, notes, bookmarks, verse and passage selection, share, search and filters on notes and bookmarks, saved reading position, and five reading fonts (Lora, Merriweather, Libre Baskerville, Open Sans, and Inter).
+- **Sanskrit where available**: passages show Sanskrit for the Bhagavad Gita, Valmiki Ramayana, and Isha Upanishad. Use the **Sanskrit** button in the reader to show or hide it. Texts whose main text is already Devanagari, such as Ramcharitmanas, Mahabharata, and the Vedas, show it as the main reading.
 - **Offline use**: app shell, encyclopedia, and visited search data are cached by a service worker. The Bhagavad Gita and twelve Upanishads are always available offline. Downloads are optional: use **Download offline** for Valmiki Ramayana, Ramcharitmanas, or the Mahabharata, and **Save offline** for a section of Srimad Bhagavatam or the Vedas.
 - **Mobile layout**: the layout fits phone screens, touch controls are larger on small screens, long Sanskrit words wrap, and inputs use 16px text so mobile browsers do not zoom on focus.
 - **Update prompt**: when a new service worker is ready, a small bar shows a Reload button.
@@ -48,7 +49,8 @@ styles.css                All styles
 manifest.webmanifest      PWA manifest
 sw.js                     Service worker (precache, offline cache, update flow)
 icons/                    App icons
-data/library.json         Gita and Upanishads text and metadata
+data/library.json         Gita and Upanishads text and metadata (with Isha Sanskrit)
+fonts/                    Five reading fonts (WOFF2) and their licenses
 data/library/<textId>.<hash>.json  Optional offline bundles: Valmiki Ramayana, Ramcharitmanas, Mahabharata
 data/encyclopedia.json    Wikipedia topic articles
 data/lexicon.json         Sanskrit lexicon
@@ -67,7 +69,7 @@ All scripts use only the Python 3 standard library. Run them from the repository
 
 | Script | What it does | Needs network or other folders |
 | --- | --- | --- |
-| `python3 scripts/build_library.py` | Builds `data/library.json` (Gita and Upanishads). | Network |
+| `python3 scripts/build_library.py` | Builds `data/library.json` (Gita and Upanishads, with Isha Sanskrit from `scripts/isha_sanskrit.json`). | Network |
 | `python3 scripts/build_reference.py` | Builds `data/encyclopedia.json` and `data/lexicon.json`. | Network |
 | `python3 scripts/build_unified_library.py` | Builds `data/catalog.json`, `data/texts/`, `data/eoh.json`, `data/eoh-links.json`, and runs `bundle_offline_library.py`. | Sibling clones: `DharmicData`, `srimad-bhagavatam.github.io`, `eoh-mvc`, `hindu-scripture-app` in the parent folder; Node.js if DharmicData web data is missing |
 | `python3 scripts/bundle_offline_library.py` | Bundles Valmiki Ramayana (7 kandas), Ramcharitmanas, and Mahabharata (18 parvas) into `data/library/` for optional offline download, and removes their per-section files. | None |
@@ -87,7 +89,7 @@ The search fold rules and stop words in `scripts/build_search_index.py` must sta
 
 ## Service worker versioning
 
-`sw.js` contains `const VERSION = 'shruti-<hash>';`. The version is a hash of the app shell files (`index.html`, `styles.css`, `app.js`, `manifest.webmanifest`), `icons/`, and every tracked file under `data/`, as listed by git.
+`sw.js` contains `const VERSION = 'shruti-<hash>';`. The version is a hash of the app shell files (`index.html`, `styles.css`, `app.js`, `manifest.webmanifest`), `icons/`, `fonts/`, and every tracked file under `data/`, as listed by git.
 
 Enable the pre-commit hook once per clone:
 
@@ -120,7 +122,7 @@ The check fails when `sw.js` does not match the tracked app files and data. To f
 
 ## Offline library and sections
 
-The Bhagavad Gita and the twelve Upanishads always work offline. They are inside `data/library.json`.
+The Bhagavad Gita and the twelve Upanishads always work offline. They are inside `data/library.json`, along with the Isha Upanishad Sanskrit. The reading fonts are also cached by the service worker.
 
 Valmiki Ramayana, Ramcharitmanas, and the Mahabharata are stored as one bundle per text in `data/library/`. The app does not download them automatically.
 
@@ -197,7 +199,8 @@ The version should match `git show HEAD:sw.js | grep "const VERSION"`. GitHub Pa
 - Bhagavad Gita: Shri Purohit Swami (1935), alternate reading by Swami Sivananda. Public domain.
 - Principal Upanishads: F. Max Müller, Sacred Books of the East (1879, 1884). Public domain.
 - Srimad Bhagavatam: translation, synonyms, and purports by A.C. Bhaktivedanta Swami Prabhupada, from `srimad-bhagavatam.github.io`.
-- Valmiki Ramayana, Ramcharitmanas, Mahabharata, Rigveda, Shukla Yajurveda, Samaveda (Griffith, 1895), Atharvaveda: from DharmicData, ODbL.
+- Valmiki Ramayana, Ramcharitmanas, Mahabharata, Rigveda, Shukla Yajurveda, Samaveda (Griffith, 1895), Atharvaveda, and Isha Upanishad Sanskrit: from DharmicData, ODbL.
+- Reading fonts: Lora, Merriweather, Libre Baskerville, Open Sans, and Inter, SIL Open Font License 1.1 (see `fonts/licenses/`).
 - Encyclopedia topics: Wikipedia, CC BY-SA 4.0, intro extracts trimmed for the app.
 - Encyclopedia of Hinduism: `eoh-mvc`, University of Mysore, entries trimmed for the app.
 - Lexicon: Monier-Williams, A Sanskrit-English Dictionary (1899), via Cologne Digital Sanskrit Dictionaries, CC BY-SA 4.0; abridged.

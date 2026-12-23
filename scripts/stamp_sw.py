@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Stamp the Shruti service worker with a version derived from app files and data.
 
-The version is a hash of the app shell files, icons and everything under data/,
-as tracked by git. When any of them changes, the version in sw.js changes, so the
+The version is a hash of the app shell files, icons, fonts and everything under
+data/, as tracked by git. When any of them changes, the version in sw.js changes, so the
 browser sees a new service worker and the app shows its update prompt.
 
 Usage:
@@ -24,7 +24,7 @@ VERSION_RE = re.compile(r"const VERSION = '[^']*';")
 VERSION_PREFIX = "shruti-"
 
 # Paths whose contents decide the service worker version (sw.js itself is excluded).
-WATCHED = ["index.html", "styles.css", "app.js", "manifest.webmanifest", "icons", "data"]
+WATCHED = ["index.html", "styles.css", "app.js", "manifest.webmanifest", "icons", "fonts", "data"]
 
 
 def tracked_files():
