@@ -14,8 +14,8 @@ Shruti is a progressive web app (PWA) for reading and studying Hindu scriptures.
   - Mahabharata (18 parvas), from DharmicData.
   - Rigveda, Shukla Yajurveda, Samaveda, and Atharvaveda, from DharmicData.
 - **Search** across every translation and transliteration of the scriptures, and across the Encyclopedia of Hinduism entries, with exact phrase search in double quotes, scope filter, highlighted excerpts, and links that open the passage or entry.
-- **Encyclopedia** with 101 Wikipedia topic articles, and the Encyclopedia of Hinduism (A–Z, loaded on demand).
-- **Sanskrit lexicon** with 98 terms, meanings, and links to Gita verses.
+- **Encyclopedia** with 206 Wikipedia topic articles, and the Encyclopedia of Hinduism (A–Z, loaded on demand).
+- **Sanskrit lexicon** with 192 terms, meanings, and links to Gita verses.
 - **Monier-Williams dictionary lookup**: tap any Sanskrit word in a passage, or search Devanagari words from the Lexicon page. The dictionary has about 251,000 headword forms in 47 lazy-loaded shards.
 - **Verse of the day**: the home page shows one verse each day from the Bhagavad Gita and the twelve Upanishads, chosen from the local date. Click **Read in context** to open it in the reader. It works offline because the text comes from `data/library.json`, which is always cached.
 - **Reading progress**: each scripture tracks the sections you open. When you open a section, it is marked read in the contents list, which scrolls to your current section. The reader shows a progress bar with a counter such as "Verse 47 of 701" and how many sections you have read. Library cards show progress for each started scripture.
